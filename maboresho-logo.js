@@ -1,11 +1,31 @@
-// maboresho-logo.js - Inabadilisha muonekano wa Login Header automatic
+// maboresho-logo.js - Inavuta jina kamili la picha ya FB_IMG automatic na kubadilisha Login Header
 
 (function () {
-  // 1. Jina la picha yako iliyopo kwenye GitHub (angalia jina kamili la FB_IMG_... au icon-192.png)
-  const LOGO_FILE = "FB_IMG_17956247063.jpg"; // Badilisha extension (.jpg / .png) iendane na faili lako kwenye GitHub
+  const REPO_API = "https://api.github.com/repos/tonphoneaccessories/tonphone-pos/contents/";
+  let urlYaPicha = "icon-192.png"; // Picha mbadala kama mtandao uko chini
 
+  // 1. Tafuta jina kamili la faili linaloanza na FB_IMG_17956247063 kwenye GitHub automatic
+  async function pataLinkKamiliYaLogo() {
+    try {
+      const majibu = await fetch(REPO_API);
+      if (majibu.ok) {
+        const mafaili = await majibu.json();
+        const failiLaLogo = mafaili.find((f) => f.name.startsWith("FB_IMG_17956247063"));
+        if (failiLaLogo) {
+          urlYaPicha = failiLaLogo.name;
+          const imgEl = document.getElementById("tonphone-dynamic-logo");
+          if (imgEl) {
+            imgEl.src = urlYaPicha;
+          }
+        }
+      }
+    } catch (e) {
+      // Kama kuna shida ya mtandao, itaendelea kutumia icon-192.png
+    }
+  }
+
+  // 2. Badilisha muonekano wa boksi la Login
   function sasishaLogoYaLogin() {
-    // Tafuta boksi la juu la login lenye maandishi ya TON PHONE au Ingia kwa Namba ya Simu
     const vipengele = document.querySelectorAll("div, header");
     let boksiLaLogo = null;
 
@@ -20,7 +40,6 @@
       }
     }
 
-    // Kama boksi limepatikana, libadilishe lifanane na muundo wa picha ya pili
     if (boksiLaLogo && !boksiLaLogo.dataset.logoImebadilishwa) {
       boksiLaLogo.dataset.logoImebadilishwa = "ndio";
 
@@ -35,10 +54,11 @@
       boksiLaLogo.innerHTML = `
         <div style="display: flex; align-items: center; gap: 14px; text-align: left;">
           <img 
-            src="${LOGO_FILE}" 
+            id="tonphone-dynamic-logo"
+            src="${urlYaPicha}" 
             alt="TON-PHONE & ACCESSORIES" 
             style="width: 56px; height: 56px; object-fit: contain; border-radius: 6px; flex-shrink: 0;"
-            onerror="this.src='icon-192.png'"
+            onerror="this.onerror=null; this.src='icon-192.png';"
           />
           <div>
             <div style="
@@ -71,14 +91,14 @@
     }
   }
 
-  // Endesha mara tu ukurasa ukifunguka
+  pataLinkKamiliYaLogo();
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", sasishaLogoYaLogin);
   } else {
     sasishaLogoYaLogin();
   }
 
-  // Sikiliza mabadiliko yoyote kama React/JS inachora upya ukurasa
   const observer = new MutationObserver(sasishaLogoYaLogin);
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
