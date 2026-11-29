@@ -33,62 +33,65 @@
     return (p || '').replace(/\s+/g, '').trim();
   }
 
-  // 1. Tengeneza Skrini ya Kuingia (Inayokaa Katikati Kabisa ya Kioo)
+  // 1. Tengeneza Skrini ya Kuingia (Inayokaa Katikati Kabisa ya Kioo cha Simu)
   const loginOverlay = document.createElement('div');
   loginOverlay.id = 'tonphone-login-screen';
   Object.assign(loginOverlay.style, {
     position: 'fixed',
-    top: '0',
-    left: '0',
+    inset: '0',
     width: '100vw',
-    height: '100vh',
+    height: '100dvh',
+    minHeight: '100vh',
     backgroundColor: '#0f172a',
     backgroundImage: 'radial-gradient(circle at top, #1e293b 0%, #090d16 100%)',
     zIndex: '999999',
     display: 'flex',
+    flexDirection: 'column',
     justifyContent: 'center',
     alignItems: 'center',
     padding: '16px',
     boxSizing: 'border-box',
+    overflowY: 'auto',
     fontFamily: 'sans-serif'
   });
 
-  // Nembo (Logo) ya Tonphone Accessories + Fomu ya Kuingia Katikati
+  // Nembo (Logo) ya Ton-Phone & Accessories (Kushoto) + Jina (Kulia) + Fomu Katikati
   loginOverlay.innerHTML = `
-    <div style="background:#ffffff; width:100%; max-width:380px; border-radius:16px; padding:24px 20px; box-shadow:0 20px 40px rgba(0,0,0,0.5); text-align:center; color:#1e293b;">
+    <div id="tp-login-card" style="background:#ffffff; width:100%; max-width:380px; border-radius:16px; padding:22px 20px; box-shadow:0 20px 40px rgba(0,0,0,0.5); text-align:center; color:#1e293b; margin:auto;">
       
-      <!-- NEMBO YA NDANI YA TONPHONE ACCESSORIES (SVG LOGO) -->
-      <div style="display:flex; flex-direction:column; align-items:center; margin-bottom:16px;">
-        <div style="width:74px; height:74px; border-radius:18px; background:linear-gradient(135deg, #0284c7, #16a34a); display:flex; justify-content:center; align-items:center; box-shadow:0 6px 15px rgba(2,132,199,0.35); margin-bottom:10px;">
-          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="6" y="2" width="12" height="20" rx="2.5" ry="2.5"></rect>
-            <line x1="12" y1="18" x2="12.01" y2="18"></line>
-            <path d="M9 6h6"></path>
-            <circle cx="12" cy="11" r="2.2" fill="#facc15" stroke="none"></circle>
-          </svg>
+      <!-- KICHWA CHA LOGIN: LOGO KUSHOTO + JINA KULIA (KAMA KWENYE RISITI) -->
+      <div style="background:linear-gradient(135deg, #090d16 0%, #0f172a 60%, #115e59 100%); border:1.5px solid #eab308; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:center; gap:12px; margin-bottom:16px; box-shadow:0 4px 12px rgba(0,0,0,0.2);">
+        
+        <!-- 1. Logo yako inaanza kushoto -->
+        <img 
+          src="icon-192.png" 
+          alt="Ton-Phone Logo" 
+          style="width:52px; height:52px; object-fit:contain; flex-shrink:0; border-radius:8px;"
+          onerror="this.onerror=null; this.src='icon-512.png';"
+        />
+
+        <!-- 2. Jina linafuata kulia -->
+        <div style="text-align:left;">
+          <div style="font-size:15px; font-weight:900; letter-spacing:0.4px; color:#facc15; line-height:1.2;">
+            TON-PHONE & ACCESSORIES
+          </div>
+          <div style="font-size:11px; font-weight:600; color:#e2e8f0; margin-top:3px;">
+            Ingia kwa Namba ya Simu na Password
+          </div>
         </div>
-        <div style="font-size:20px; font-weight:900; letter-spacing:0.5px; color:#0f172a; line-height:1.1;">
-          TONPHONE
-        </div>
-        <div style="font-size:11px; font-weight:800; letter-spacing:2.5px; color:#16a34a; margin-top:2px;">
-          ACCESSORIES POS
-        </div>
+
       </div>
 
-      <p style="font-size:13px; color:#64748b; margin:0 0 16px 0;">
-        Ingiza namba yako ya simu na nenosiri (Password) kuendelea
-      </p>
-
       <!-- Fomu ya Kuingia -->
-      <form id="tp-login-form" style="display:flex; flex-direction:column; gap:11px; text-align:left;">
+      <form id="tp-login-form" style="display:flex; flex-direction:column; gap:12px; text-align:left;">
         <div>
           <label style="font-size:12px; font-weight:bold; color:#334155; display:block; margin-bottom:4px;">📞 Namba ya Simu</label>
-          <input type="tel" id="tp-login-phone" placeholder="Mfano: 0712345678" required style="width:100%; box-sizing:border-box; padding:11px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px;">
+          <input type="tel" id="tp-login-phone" placeholder="Mfano: 0712345678" required style="width:100%; box-sizing:border-box; padding:11px; border:1px solid #cbd5e1; border-radius:8px; font-size:15px;">
         </div>
 
         <div>
           <label style="font-size:12px; font-weight:bold; color:#334155; display:block; margin-bottom:4px;">🔒 Nenosiri (Password)</label>
-          <input type="password" id="tp-login-pass" placeholder="Ingiza password yako" required style="width:100%; box-sizing:border-box; padding:11px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px;">
+          <input type="password" id="tp-login-pass" placeholder="Ingiza password yako" required style="width:100%; box-sizing:border-box; padding:11px; border:1px solid #cbd5e1; border-radius:8px; font-size:15px;">
         </div>
 
         <div id="tp-login-error" style="display:none; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:8px; border-radius:6px; font-size:12px; text-align:center;"></div>
@@ -105,7 +108,7 @@
     </div>
   `;
 
-  // 2. Bango Dogo la Juu Ndani ya App (Linaonyesha Nembo ya Tonphone, Jina la Aliyepo na Kitufe cha Kutoka / Kuweka Password)
+  // 2. Bango Dogo la Juu Ndani ya App (Logo Kushoto + Jina Kulia)
   const topBrandBar = document.createElement('div');
   topBrandBar.id = 'tonphone-top-brand-bar';
   Object.assign(topBrandBar.style, {
@@ -162,18 +165,26 @@
   document.body.appendChild(topBrandBar);
   document.body.appendChild(passModal);
 
+  // Hakikisha kadi ya login inabaki katikati ya kioo kibodi ya simu ikifunguka
+  const phoneField = document.getElementById('tp-login-phone');
+  const passField = document.getElementById('tp-login-pass');
+  const loginCard = document.getElementById('tp-login-card');
+
+  [phoneField, passField].forEach(input => {
+    input.addEventListener('focus', () => {
+      setTimeout(() => {
+        loginCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 250);
+    });
+  });
+
   function renderTopBar(user) {
     topBrandBar.style.display = 'flex';
     topBrandBar.innerHTML = `
       <div style="display:flex; align-items:center; gap:8px;">
-        <div style="width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg, #0284c7, #16a34a); display:flex; justify-content:center; align-items:center;">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2">
-            <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
-            <circle cx="12" cy="11" r="2" fill="#facc15" stroke="none"></circle>
-          </svg>
-        </div>
+        <img src="icon-192.png" alt="Logo" style="width:32px; height:32px; object-fit:contain; border-radius:6px;" onerror="this.onerror=null; this.src='icon-512.png';" />
         <div>
-          <div style="font-size:13px; font-weight:900; letter-spacing:0.4px;">TONPHONE ACCESSORIES</div>
+          <div style="font-size:13px; font-weight:900; letter-spacing:0.4px; color:#facc15;">TON-PHONE & ACCESSORIES</div>
           <div style="font-size:11px; color:#94a3b8;">👤 ${user.jina} (${user.aina})</div>
         </div>
       </div>
