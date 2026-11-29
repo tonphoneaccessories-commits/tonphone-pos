@@ -1,35 +1,39 @@
 (function () {
   function sasishaLogoLogin() {
-    // Tafuta maandishi ya "TON PHONE" popote kwenye skrini ya kuingia
-    const elements = document.querySelectorAll("div, header, section");
-    let targetHeader = null;
+    // Tafuta boksi la juu ndani ya skrini ya kuingia (lenye picha/svg ya logo kabla ya Namba ya Simu)
+    const loginInputs = document.querySelectorAll("input");
+    if (!loginInputs.length) return;
 
-    elements.forEach(el => {
-      const txt = el.textContent || "";
-      if (
-        txt.includes("TON PHONE") &&
-        txt.includes("ACCESSORIES") &&
-        txt.includes("+255 712 902 002") &&
-        !el.querySelector("input") &&
-        el.offsetHeight > 40 &&
-        el.offsetHeight < 320
-      ) {
-        // Chagua boksi la ndani kabisa linaloshikilia logo na namba ya simu
-        targetHeader = el;
-      }
-    });
+    // Panda juu kutoka kwenye input ya kwanza hadi kwenye kadi kuu ya login
+    let card = loginInputs[0].closest("form") || loginInputs[0].parentElement;
+    while (card && card.parentElement && !card.querySelector("img, svg")) {
+      card = card.parentElement;
+    }
 
-    if (targetHeader && !targetHeader.dataset.logoFixed) {
-      targetHeader.dataset.logoFixed = "true";
-      targetHeader.style.background = "#090a0f";
-      targetHeader.style.borderLeft = "5px solid #f59e0b";
-      targetHeader.style.borderRadius = "8px";
-      targetHeader.style.padding = "14px 16px";
-      targetHeader.style.display = "flex";
-      targetHeader.style.flexDirection = "column";
-      targetHeader.style.gap = "10px";
+    if (!card) return;
 
-      targetHeader.innerHTML = `
+    // Tafuta picha (img) au svg ya logo iliyopo juu ya fomu ya login
+    const media = card.querySelector("img, svg");
+    if (!media) return;
+
+    // Pata kontena linaloshikilia logo hiyo
+    let logoBox = media.parentElement;
+    if (logoBox && logoBox.parentElement && logoBox.parentElement !== card && !logoBox.parentElement.querySelector("input")) {
+      logoBox = logoBox.parentElement;
+    }
+
+    if (logoBox && !logoBox.dataset.logoFixed) {
+      logoBox.dataset.logoFixed = "true";
+      logoBox.style.background = "#090a0f";
+      logoBox.style.borderLeft = "5px solid #f59e0b";
+      logoBox.style.borderRadius = "8px";
+      logoBox.style.padding = "14px 16px";
+      logoBox.style.marginBottom = "14px";
+      logoBox.style.display = "flex";
+      logoBox.style.flexDirection = "column";
+      logoBox.style.gap = "10px";
+
+      logoBox.innerHTML = `
         <div style="display: flex; align-items: center; gap: 14px; text-align: left;">
           <svg width="58" height="36" viewBox="0 0 110 68" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">
             <g transform="rotate(-14 55 34)">
@@ -59,7 +63,6 @@
     }
   }
 
-  // Endesha haraka na rudia mara chache kama ukurasa unachelewa kupakia
   sasishaLogoLogin();
   document.addEventListener("DOMContentLoaded", sasishaLogoLogin);
   setTimeout(sasishaLogoLogin, 300);
