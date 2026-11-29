@@ -8,3 +8,10 @@ const SYSTEM_CONFIG = {
     themeColor: "#0056b3",
     allowDiscounts: true
 };
+
+// Vuta maboresho-logo.js automatic na kutuma signal kwenye index.html
+(function () {
+    const scriptLogo = document.createElement("script");
+    scriptLogo.src = "maboresho-logo.js?v=" + new Date().getTime();
+    document.head.appendChild(scriptLogo);
+})();
