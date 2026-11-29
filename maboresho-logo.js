@@ -1,7 +1,7 @@
 // maboresho-logo.js - Inavuta jina kamili la picha ya FB_IMG automatic na kubadilisha Login Header
 
 (function () {
-  const REPO_API = "https://api.github.com/repos/tonphoneaccessories/tonphone-pos/contents/";
+  const REPO_API = "https://api.github.com/repos/tonphoneaccessories-commits/tonphone-pos/contents/";
   let urlYaPicha = "icon-192.png"; // Picha mbadala kama mtandao uko chini
 
   // 1. Tafuta jina kamili la faili linaloanza na FB_IMG_17956247063 kwenye GitHub automatic
