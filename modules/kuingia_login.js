@@ -59,15 +59,15 @@
   loginOverlay.innerHTML = `
     <div id="tp-login-card" style="background:#ffffff; width:100%; max-width:380px; border-radius:16px; padding:22px 20px; box-shadow:0 20px 40px rgba(0,0,0,0.5); text-align:center; color:#1e293b; margin:auto;">
       
-      <!-- KICHWA CHA LOGIN: LOGO KUSHOTO + JINA KULIA (KAMA KWENYE RISITI) -->
-      <div style="background:linear-gradient(135deg, #090d16 0%, #0f172a 60%, #115e59 100%); border:1.5px solid #eab308; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:center; gap:12px; margin-bottom:16px; box-shadow:0 4px 12px rgba(0,0,0,0.2);">
+      <!-- KICHWA CHA LOGIN: LOGO KUSHOTO + JINA KULIA (MANDHARI NYEUSI KAMA LOGO) -->
+      <div style="background:#000000; border-left:5px solid #f59e0b; border-top:1px solid #eab308; border-right:1px solid #eab308; border-bottom:1px solid #eab308; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:center; gap:12px; margin-bottom:16px; box-shadow:0 4px 12px rgba(0,0,0,0.25);">
         
-        <!-- 1. Logo yako inaanza kushoto -->
+        <!-- 1. Logo yako halisi inaanza kushoto -->
         <img 
-          src="icon-192.png" 
+          src="FB_IMG_1795624706360.jpg" 
           alt="Ton-Phone Logo" 
-          style="width:52px; height:52px; object-fit:contain; flex-shrink:0; border-radius:8px;"
-          onerror="this.onerror=null; this.src='icon-512.png';"
+          style="width:58px; height:58px; object-fit:contain; flex-shrink:0; border-radius:6px; background:#000000;"
+          onerror="this.onerror=null; this.src='icon-192.png';"
         />
 
         <!-- 2. Jina linafuata kulia -->
@@ -116,7 +116,7 @@
     top: '0',
     left: '0',
     width: '100%',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#000000',
     color: '#ffffff',
     zIndex: '9998',
     display: 'none',
@@ -124,7 +124,7 @@
     alignItems: 'center',
     padding: '8px 14px',
     boxSizing: 'border-box',
-    boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
+    boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
     fontFamily: 'sans-serif'
   });
 
@@ -182,7 +182,7 @@
     topBrandBar.style.display = 'flex';
     topBrandBar.innerHTML = `
       <div style="display:flex; align-items:center; gap:8px;">
-        <img src="icon-192.png" alt="Logo" style="width:32px; height:32px; object-fit:contain; border-radius:6px;" onerror="this.onerror=null; this.src='icon-512.png';" />
+        <img src="FB_IMG_1795624706360.jpg" alt="Logo" style="width:36px; height:36px; object-fit:contain; border-radius:6px; background:#000000;" onerror="this.onerror=null; this.src='icon-192.png';" />
         <div>
           <div style="font-size:13px; font-weight:900; letter-spacing:0.4px; color:#facc15;">TON-PHONE & ACCESSORIES</div>
           <div style="font-size:11px; color:#94a3b8;">👤 ${user.jina} (${user.aina})</div>
