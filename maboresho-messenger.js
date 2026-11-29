@@ -1,18 +1,21 @@
-document.addEventListener("DOMContentLoaded", function () {
-  // === 1. MAREKEBISHO YA LOGO YA LOGIN (KAMA PICHA YA KWANZA) ===
+(function () {
   function sasishaLogoLogin() {
-    const allDivs = document.querySelectorAll("#loginScreen div");
+    // Tafuta maandishi ya "TON PHONE" popote kwenye skrini ya kuingia
+    const elements = document.querySelectorAll("div, header, section");
     let targetHeader = null;
 
-    allDivs.forEach(div => {
+    elements.forEach(el => {
+      const txt = el.textContent || "";
       if (
-        div.textContent.includes("TON PHONE") &&
-        div.textContent.includes("ACCESSORIES") &&
-        div.textContent.includes("+255 712 902 002") &&
-        div.children.length <= 4 &&
-        !div.querySelector("input")
+        txt.includes("TON PHONE") &&
+        txt.includes("ACCESSORIES") &&
+        txt.includes("+255 712 902 002") &&
+        !el.querySelector("input") &&
+        el.offsetHeight > 40 &&
+        el.offsetHeight < 320
       ) {
-        targetHeader = div;
+        // Chagua boksi la ndani kabisa linaloshikilia logo na namba ya simu
+        targetHeader = el;
       }
     });
 
@@ -56,28 +59,30 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  // Endesha haraka na rudia mara chache kama ukurasa unachelewa kupakia
   sasishaLogoLogin();
-  setTimeout(sasishaLogoLogin, 500);
+  document.addEventListener("DOMContentLoaded", sasishaLogoLogin);
+  setTimeout(sasishaLogoLogin, 300);
+  setTimeout(sasishaLogoLogin, 1000);
 
-  // === 2. MABORESHO YAKO YA AWALI YA MESSENGER (YAMEACHWA KAMA YALIVYO) ===
-  const messengerContainer = document.querySelector(".messenger-container");
-
-  const infoBanner = Array.from(document.querySelectorAll("div, p, span")).find(
-    (el) => el.textContent.includes("Meseji mpya za mawakala na wauzaji")
-  );
-  if (infoBanner) {
-    infoBanner.innerHTML = "ⓘ Meseji mpya zinaonekana hapa moja kwa moja.";
-  }
-
-  const buttons = document.querySelectorAll("button");
-  buttons.forEach((btn) => {
-    if (btn.textContent.trim() === "Tuma Meseji") {
-      btn.style.backgroundColor = "#0f766e";
-      btn.style.borderRadius = "12px";
-
-      btn.addEventListener("click", function (e) {
-        console.log("Maboresho ya kutuma meseji yamefanya kazi!");
-      });
+  // === MABORESHO YAKO YA AWALI YA MESSENGER ===
+  document.addEventListener("DOMContentLoaded", function () {
+    const infoBanner = Array.from(document.querySelectorAll("div, p, span")).find(
+      (el) => el.textContent.includes("Meseji mpya za mawakala na wauzaji")
+    );
+    if (infoBanner) {
+      infoBanner.innerHTML = "ⓘ Meseji mpya zinaonekana hapa moja kwa moja.";
     }
+
+    const buttons = document.querySelectorAll("button");
+    buttons.forEach((btn) => {
+      if (btn.textContent.trim() === "Tuma Meseji") {
+        btn.style.backgroundColor = "#0f766e";
+        btn.style.borderRadius = "12px";
+        btn.addEventListener("click", function () {
+          console.log("Maboresho ya kutuma meseji yamefanya kazi!");
+        });
+      }
+    });
   });
-});
+})();
