@@ -2138,6 +2138,11 @@
         var digits = String(ph || "").replace(/\D+/g, "");
         if (digits.indexOf("255") === 0 && digits.length >= 12) {
           digits = "0" + digits.slice(3);
+        } else if (digits.indexOf("255") === 0 && digits.length === 11) {
+          digits = "0" + digits.slice(3);
+        }
+        if (digits && digits.charAt(0) !== "0" && digits.length === 9) {
+          digits = "0" + digits;
         }
         return digits;
       }
@@ -2355,7 +2360,7 @@
           var s = state.staff[i];
           if (normPhoneDigits(s.phone) === phDigits) {
             var expectedPass = (state.staffPasswords && state.staffPasswords[s.id]) || s.password || "1234";
-            if (pass === String(expectedPass)) {
+            if (pass === String(expectedPass).trim()) {
               var roleType = (normEmpId(s.id) === normEmpId(DIR_E) || phDigits === "0710000001") ? "hq" : "staff";
               return { role: roleType, empId: s.id, brId: s.branch_id || HQ_B, phone: s.phone, name: s.name };
             }
@@ -2366,7 +2371,7 @@
           var b = state.branches[j];
           if (normPhoneDigits(b.phone) === phDigits) {
             var expectedBrPass = (state.branchPasswords && state.branchPasswords[b.id]) || b.password || "1234";
-            if (pass === String(expectedBrPass)) {
+            if (pass === String(expectedBrPass).trim()) {
               return { role: "shop", empId: "", brId: b.id, phone: b.phone, name: b.name };
             }
           }
@@ -2421,6 +2426,7 @@
             return;
           }
           matchedEmp.password = newPass;
+          matchedEmp.updated_at = new Date().toISOString();
           if (!state.staffPasswords) state.staffPasswords = {};
           state.staffPasswords[matchedEmp.id] = newPass;
           saveLocalState("Password ya wakala imesasishwa.");
@@ -2435,6 +2441,7 @@
         var matchedBr = state.branches.find(function(b) { return normPhoneDigits(b.phone) === phDigits; });
         if (matchedBr) {
           matchedBr.password = newPass;
+          matchedBr.updated_at = new Date().toISOString();
           if (!state.branchPasswords) state.branchPasswords = {};
           state.branchPasswords[matchedBr.id] = newPass;
           saveLocalState("Password imesasishwa.");
@@ -2468,8 +2475,10 @@
           showAuthError("Weka namba ya simu na password yako.");
           return;
         }
+        refreshFromSharedStorage(false);
         var session = authenticateByPhoneAndPassword(phVal, pwVal);
         if (!session) {
+          showAuthSuccess("Inasawazisha usajili mpya...");
           pullLatestFromSupabase(true, function() {
             var retrySess = authenticateByPhoneAndPassword(phVal, pwVal);
             if (!retrySess) {
@@ -2501,6 +2510,7 @@
         if (mainWrap) mainWrap.style.display = "none";
         if (bottomBar) bottomBar.style.display = "none";
         if (authScreen) authScreen.style.display = "block";
+        pullLatestFromSupabase(true);
       }
 
       function applyPhoneSessionView(session) {
@@ -3584,8 +3594,8 @@
           state.closedDaysByStaff = nextClosed;
           changed = true;
         }
-        if (remote.staffPasswords) state.staffPasswords = Object.assign({}, state.staffPasswords || {}, remote.staffPasswords);
-        if (remote.branchPasswords) state.branchPasswords = Object.assign({}, state.branchPasswords || {}, remote.branchPasswords);
+        if (remote.staffPasswords) { state.staffPasswords = Object.assign({}, state.staffPasswords || {}, remote.staffPasswords); changed = true; }
+        if (remote.branchPasswords) { state.branchPasswords = Object.assign({}, state.branchPasswords || {}, remote.branchPasswords); changed = true; }
         if (Array.isArray(remote.approvedSaleIds)) {
           var idSet = {};
           (state.approvedSaleIds || []).forEach(function(id) { idSet[String(id)] = true; });
@@ -3737,7 +3747,7 @@
             cloudRetryTimer = setTimeout(function() {
               cloudRetryTimer = null;
               pushSyncSnapshotToSupabase("retry_sync", detailsObj);
-            }, 900);
+            }, 600);
           }
         }).catch(function() {});
       }
@@ -3750,7 +3760,7 @@
         sb.from("hq_sync_events")
           .select("id, event_type, payload, created_at")
           .order("created_at", { ascending: false })
-          .limit(20)
+          .limit(35)
           .then(function(res) {
             isCloudSyncInFlight = false;
             var rows = (res && Array.isArray(res.data)) ? res.data : [];
@@ -3778,36 +3788,29 @@
           });
       }
 
+      function handleRealtimeCloudPayload(p) {
+        if (!p || p.sender_node === DEVICE_NODE_ID) return;
+        var localEpoch = getEffectiveResetEpoch();
+        var remoteEpoch = Number((p.full_state && p.full_state.resetEpoch) || p.resetEpoch || 0);
+        if (localEpoch > 0 && remoteEpoch < localEpoch) return;
+        var evKey = String(p.event_id || "");
+        if (evKey && seenCloudEventIds[evKey]) return;
+        if (evKey) seenCloudEventIds[evKey] = true;
+        if (p.full_state && typeof p.full_state === "object") {
+          if (mergeRemoteCloudState(p.full_state)) syncAllViewsAuto(true);
+        }
+      }
+
       function initSupabaseRealtimeBridge() {
         if (!sb) return;
         try {
           sbRealtimeChannel = sb.channel("ton_foni_live_pos_channel_v69", { config: { broadcast: { self: false } } });
           sbRealtimeChannel
             .on("broadcast", { event: "pos_live_sync" }, function(msgWrap) {
-              var p = msgWrap && msgWrap.payload ? msgWrap.payload : null;
-              if (!p || p.sender_node === DEVICE_NODE_ID) return;
-              var localEpoch = getEffectiveResetEpoch();
-              var remoteEpoch = Number((p.full_state && p.full_state.resetEpoch) || p.resetEpoch || 0);
-              if (localEpoch > 0 && remoteEpoch < localEpoch) return;
-              var evKey = String(p.event_id || "");
-              if (evKey && seenCloudEventIds[evKey]) return;
-              if (evKey) seenCloudEventIds[evKey] = true;
-              if (p.full_state && typeof p.full_state === "object") {
-                if (mergeRemoteCloudState(p.full_state)) syncAllViewsAuto(true);
-              }
+              handleRealtimeCloudPayload(msgWrap && msgWrap.payload ? msgWrap.payload : null);
             })
             .on("postgres_changes", { event: "INSERT", schema: "public", table: "hq_sync_events" }, function(change) {
-              var p = change && change.new && change.new.payload ? change.new.payload : null;
-              if (!p || p.sender_node === DEVICE_NODE_ID) return;
-              var localEpoch = getEffectiveResetEpoch();
-              var remoteEpoch = Number((p.full_state && p.full_state.resetEpoch) || p.resetEpoch || 0);
-              if (localEpoch > 0 && remoteEpoch < localEpoch) return;
-              var evKey = String(p.event_id || (change.new && change.new.id) || "");
-              if (evKey && seenCloudEventIds[evKey]) return;
-              if (evKey) seenCloudEventIds[evKey] = true;
-              if (p.full_state && typeof p.full_state === "object") {
-                if (mergeRemoteCloudState(p.full_state)) syncAllViewsAuto(true);
-              }
+              handleRealtimeCloudPayload(change && change.new && change.new.payload ? change.new.payload : null);
             })
             .subscribe();
         } catch (e) {}
@@ -3815,9 +3818,9 @@
         pullLatestFromSupabase(true);
         setInterval(function() {
           if (document.hidden) return;
-          if (Date.now() - lastCloudPushTs < 400) return;
+          if (Date.now() - lastCloudPushTs < 250) return;
           pullLatestFromSupabase(false);
-        }, 1200);
+        }, 700);
       }
 
       function msg(t, isErr) {
@@ -4110,8 +4113,11 @@
       }
 
       function getCurrentPortalLinkUrl() {
-        var baseUrl = (window.location && window.location.href) ? String(window.location.href).split("#")[0] : "";
-        return baseUrl ? (baseUrl + "#wakala-wa-mauzo") : "#wakala-wa-mauzo";
+        var href = (window.location && window.location.href) ? String(window.location.href) : "";
+        var isHttp = /^https?:\/\//i.test(href);
+        var baseUrl = isHttp ? href.split("#")[0] : "https://tonphoneaccessories-commits.github.io/tonphone-pos/";
+        if (!baseUrl) baseUrl = "https://tonphoneaccessories-commits.github.io/tonphone-pos/";
+        return baseUrl;
       }
 
       function syncHqBottomLinkInput() {
@@ -4124,7 +4130,7 @@
       function hqCopyPortalLink() {
         var inp = document.getElementById("hq_bottom_link_inp");
         var statusEl = document.getElementById("hq_bottom_copy_status");
-        var linkVal = (inp && inp.value.trim()) ? inp.value.trim() : getCurrentPortalLinkUrl();
+        var linkVal = getCurrentPortalLinkUrl();
         if (inp) inp.value = linkVal;
 
         var doneCopy = function() {
@@ -4588,7 +4594,7 @@
         if (txt.indexOf("itel") !== -1) return "Simu Ndogo Itel";
         if (txt.indexOf("tecno") !== -1) return "Simu Ndogo Tecno";
         if (txt.indexOf("nokia") !== -1) return "Simu Ndogo Nokia";
-        if (txt.indexOf("oking") !== -1 || txt.indexOf("okng") !== -1) return "Simu Ndogo Oking";
+        if (txt.indexOf("oking") !== -1) return "Simu Ndogo Oking";
         if (txt.indexOf("kalusi") !== -1) return "Simu Ndogo Kalusi";
         if (txt.indexOf("ctel") !== -1) return "Simu Ndogo Ctel";
         if (txt.indexOf("used") !== -1) return "Simu Used";
@@ -4597,134 +4603,30 @@
         return "Bidhaa Mchanganyiko";
       }
 
-      function getShopVisibleProducts() {
+      function getShopBranchProducts() {
         var brId = lockedShopBranchId || state.activeBranchId || HQ_B;
-        var list = (state.prods || []).filter(function(p) {
-          return String(p.branch_id || HQ_B) === String(brId);
-        });
-        if (!list.length) {
-          list = (state.prods || []).slice();
-        }
-        return list;
+        var direct = (state.prods || []).filter(function(p) { return String(p.branch_id || HQ_B) === String(brId); });
+        if (direct.length) return direct;
+        return (state.prods || []).filter(function(p) { return String(p.branch_id || HQ_B) === HQ_B; });
       }
 
-      function findShopProductByCodeOrName(rawQuery) {
+      function findShopProductByQuery(rawQuery) {
         var q = String(rawQuery || "").trim().toLowerCase();
         if (!q) return null;
-        var pool = getShopVisibleProducts();
-        for (var i = 0; i < pool.length; i++) {
-          var p = pool[i];
+        var list = getShopBranchProducts();
+        var exact = list.find(function(p) {
           var sku = String(p.sku || "").trim().toLowerCase();
           var bar = String(p.barcod || "").trim().toLowerCase();
           var i1 = String(p.imei1 || "").trim().toLowerCase();
           var i2 = String(p.imei2 || "").trim().toLowerCase();
           var nm = String(p.name || "").trim().toLowerCase();
-          if (sku === q || bar === q || i1 === q || i2 === q || nm === q) return p;
-        }
-        for (var j = 0; j < pool.length; j++) {
-          var p2 = pool[j];
-          var hay = (String(p2.name || "") + " " + String(p2.sku || "") + " " + String(p2.barcod || "")).toLowerCase();
-          if (hay.indexOf(q) !== -1) return p2;
-        }
-        return null;
-      }
-
-      function renderShopPickedDetails(side) {
-        var picked = side === "left" ? shLeftPicked : shRightPicked;
-        var boxEl = document.getElementById(side === "left" ? "sh_left_item_details" : "sh_right_item_details");
-        if (!boxEl) return;
-        if (!picked) {
-          boxEl.innerHTML = 'Scan bidhaa ili kuona maelezo na bei inayouzwa hapa chini.';
-          return;
-        }
-        var freshProd = (state.prods || []).find(function(x) { return String(x.id) === String(picked.id); }) || picked;
-        boxEl.innerHTML =
-          '<div><b>Bidhaa:</b> ' + escapeHtml(freshProd.name) + '</div>' +
-          '<div><b>Code:</b> ' + escapeHtml(freshProd.sku || freshProd.barcod || "-") + '</div>' +
-          '<div><b>Zilizobaki:</b> <b>' + Number(freshProd.stock_qty || 0) + ' pcs</b></div>' +
-          '<div style="color:#15803d; font-size:13px; margin-top:3px;"><b>Bei Inayouzwa: TZS ' + money(freshProd.sell_price || 0) + '</b></div>';
-      }
-
-      function shStartLeftScan() {
-        var inp = document.getElementById("sh_left_code_inp");
-        attachHighSpeedScanner("sh_left_cam_wrap", function(code) {
-          if (inp) inp.value = code;
-          shLeftPicked = findShopProductByCodeOrName(code);
-          renderShopPickedDetails("left");
-          msg(shLeftPicked ? ("Imesomwa: " + shLeftPicked.name + " (Bei: TZS " + money(shLeftPicked.sell_price || 0) + ")") : ("Code: " + code));
-        }, { continuous: false, imeiOnly: false });
-      }
-
-      function shStartRightScan() {
-        var inp = document.getElementById("sh_right_code_inp");
-        attachHighSpeedScanner("sh_right_cam_wrap", function(code) {
-          if (inp) inp.value = code;
-          shRightPicked = findShopProductByCodeOrName(code);
-          renderShopPickedDetails("right");
-          msg(shRightPicked ? ("Imesomwa: " + shRightPicked.name + " (Bei: TZS " + money(shRightPicked.sell_price || 0) + ")") : ("Code: " + code));
-        }, { continuous: false, imeiOnly: false });
-      }
-
-      function sellShopItemBySide(side) {
-        var inp = document.getElementById(side === "left" ? "sh_left_code_inp" : "sh_right_code_inp");
-        var codeVal = inp ? inp.value.trim() : "";
-        var prod = (side === "left" ? shLeftPicked : shRightPicked) || findShopProductByCodeOrName(codeVal);
-        if (!prod) {
-          msg("Scan au weka code ya bidhaa kwanza kabla ya kuuza.", true);
-          return;
-        }
-        var freshProd = (state.prods || []).find(function(x) { return String(x.id) === String(prod.id); }) || prod;
-        var rem = Number(freshProd.stock_qty || 0);
-        if (rem <= 0) {
-          msg("Bidhaa (" + freshProd.name + ") imeisha stoku (0 pcs).", true);
-          return;
-        }
-
-        var unitSellPrice = Number(freshProd.sell_price || 0);
-        var unitCostPrice = Number(freshProd.cost_price || 0);
-        var now = new Date();
-        var nowIso = now.toISOString();
-        var brId = lockedShopBranchId || freshProd.branch_id || state.activeBranchId || HQ_B;
-        var sess = getSavedPhoneSession();
-        var empId = (sess && sess.empId) || state.activeStaffId || "emp-02";
-
-        freshProd.stock_qty = Math.max(0, rem - 1);
-        freshProd.updated_at = nowIso;
-
-        var saleId = uid("sale-sh");
-        state.sales.push({
-          id: saleId,
-          product_id: freshProd.id,
-          product_name: freshProd.name,
-          category: freshProd.category || matchShop40Category(freshProd),
-          sku: freshProd.sku || codeVal,
-          branch_id: brId,
-          employee_id: empId,
-          quantity: 1,
-          unit_sold_price: unitSellPrice,
-          unit_cost_price: unitCostPrice,
-          total_amount: unitSellPrice,
-          profit_amount: 0,
-          nauli_amount: 0,
-          payment_method: "cash",
-          swahili_datetime: formatFullSwahiliDateTime(now),
-          created_at: nowIso,
-          updated_at: nowIso
+          return (sku && sku === q) || (bar && bar === q) || (i1 && i1 === q) || (i2 && i2 === q) || (nm && nm === q);
         });
-
-        if (side === "left") {
-          shLeftPicked = freshProd;
-          if (inp) inp.value = "";
-        } else {
-          shRightPicked = freshProd;
-          if (inp) inp.value = "";
-        }
-
-        renderShopPickedDetails(side);
-        renderShopScanPortal();
-        saveLocalState("Mauzo ya duka yamehifadhiwa.");
-        pushSyncSnapshotToSupabase("shop_item_sold", { sale_id: saleId, product: freshProd.name, amount: unitSellPrice });
-        msg("Umeuza " + freshProd.name + " (1 pc) — TZS " + money(unitSellPrice) + "!");
+        if (exact) return exact;
+        return list.find(function(p) {
+          var hay = (String(p.name || "") + " " + String(p.sku || "") + " " + String(p.barcod || "") + " " + String(p.category || "")).toLowerCase();
+          return hay.indexOf(q) !== -1;
+        }) || null;
       }
 
       function renderShopScanPortal() {
@@ -4732,83 +4634,74 @@
         var now = new Date();
         var todayKey = getLocalDayKey(now);
         var brId = lockedShopBranchId || state.activeBranchId || HQ_B;
-        var visibleProds = getShopVisibleProducts();
+        var brProds = getShopBranchProducts();
 
-        var badgeEl = document.getElementById("sh_today_date_badge");
-        if (badgeEl) badgeEl.textContent = todayKey;
+        var badge = document.getElementById("sh_today_date_badge");
+        if (badge) badge.textContent = formatShortSwahiliDate(now);
 
-        var selEl = document.getElementById("sh_top_choose_item_sel");
-        var readoutEl = document.getElementById("sh_top_chosen_readout");
-        var tbodyEl = document.getElementById("sh_top_stock_tbody");
-
-        if (selEl) {
-          var prevSel = shSelectedTopItemId || selEl.value;
-          selEl.innerHTML = visibleProds.length
-            ? visibleProds.map(function(p) {
-                return '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name) + ' (' + Number(p.stock_qty || 0) + ' pcs)</option>';
-              }).join("")
-            : '<option value="">Hakuna bidhaa bado</option>';
-          if (prevSel && visibleProds.some(function(p) { return String(p.id) === String(prevSel); })) {
-            selEl.value = prevSel;
+        var sel = document.getElementById("sh_top_choose_item_sel");
+        if (sel) {
+          var prevVal = shSelectedTopItemId || sel.value;
+          sel.innerHTML = '<option value="">-- Chagua Bidhaa --</option>' + brProds.map(function(p) {
+            return '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name) + ' (' + Number(p.stock_qty || 0) + ')</option>';
+          }).join("");
+          if (prevVal && brProds.some(function(p) { return String(p.id) === String(prevVal); })) {
+            sel.value = prevVal;
+            shSelectedTopItemId = prevVal;
           }
-          shSelectedTopItemId = selEl.value;
         }
 
-        var chosenProd = visibleProds.find(function(p) { return String(p.id) === String(shSelectedTopItemId); }) || visibleProds[0] || null;
-        if (readoutEl) {
-          if (!chosenProd) {
-            readoutEl.textContent = "Hakuna bidhaa iliyochaguliwa bado.";
-          } else {
+        var chosenReadout = document.getElementById("sh_top_chosen_readout");
+        var chosenProd = brProds.find(function(p) { return String(p.id) === String(shSelectedTopItemId); });
+        if (chosenReadout) {
+          if (chosenProd) {
             var cRem = Number(chosenProd.stock_qty || 0);
-            var cStatus = cRem === 0 ? "IMEISHA (Nyekundu)" : (cRem <= 3 ? "INAKARIBIA KUISHA (Nyekundu)" : (cRem <= 8 ? "IMEPUNGUA" : "BADO IPO"));
-            readoutEl.innerHTML =
-              'Iliyochaguliwa: <span style="color:#0369a1;">' + escapeHtml(chosenProd.name) + '</span> — ' +
-              'Zilizobaki: <b>' + cRem + ' pcs</b> | Bei: <b>TZS ' + money(chosenProd.sell_price || 0) + '</b> | Hali: <b>' + cStatus + '</b>';
+            var cStatus = cRem <= 0 ? "IMEISHA (Nyekundu)" : (cRem <= 3 ? "INAKARIBIA KUISHA (Nyekundu)" : (cRem <= 8 ? "IMEPUNGUA" : "IPO VIZURI"));
+            chosenReadout.innerHTML = 'Iliyochaguliwa: <span style="color:#0369a1;">' + escapeHtml(chosenProd.name) + '</span> — Zilizobaki: <b>' + cRem + ' pcs</b> — Bei: <b>TZS ' + money(chosenProd.sell_price || 0) + '</b> — Hali: <b>' + cStatus + '</b>';
+          } else {
+            chosenReadout.textContent = "Chagua bidhaa kwenye dropdown hapo juu kuona hali yake papo hapo.";
           }
         }
 
-        if (tbodyEl) {
-          if (!visibleProds.length) {
-            tbodyEl.innerHTML = '<tr><td colspan="3">Hakuna bidhaa zilizowekwa kwenye duka bado.</td></tr>';
+        var tbody = document.getElementById("sh_top_stock_tbody");
+        if (tbody) {
+          if (!brProds.length) {
+            tbody.innerHTML = '<tr><td colspan="3">Hakuna bidhaa zilizowekwa kwenye duka hili bado.</td></tr>';
           } else {
-            tbodyEl.innerHTML = visibleProds.map(function(p) {
+            tbody.innerHTML = brProds.map(function(p) {
               var rem = Number(p.stock_qty || 0);
-              var isNearEmptyRed = rem <= 3;
-              var isReduced = rem > 3 && rem <= 8;
-              var rowCls = isNearEmptyRed ? "sh-low-red-row" : "";
-              var statusTxt = rem === 0 ? "IMEISHA" : (isNearEmptyRed ? "INAKARIBIA KUISHA" : (isReduced ? "IMEPUNGUA" : "IPO VIZURI"));
-              return '<tr class="' + rowCls + '">' +
+              var isLowRed = rem <= 3;
+              var statusText = rem <= 0
+                ? "IMEISHA (Inakaribia Kuisha)"
+                : (isLowRed ? "INAKARIBIA KUISHA" : (rem <= 8 ? "Imepungua" : "Inatosha"));
+              return '<tr class="' + (isLowRed ? "sh-low-red-row" : "") + '">' +
                 '<td>' + escapeHtml(p.name) + '</td>' +
                 '<td>' + rem + ' pcs</td>' +
-                '<td>' + statusTxt + '</td>' +
+                '<td>' + statusText + '</td>' +
               '</tr>';
             }).join("");
           }
         }
 
-        renderShopPickedDetails("left");
-        renderShopPickedDetails("right");
-
         var todaySales = (state.sales || []).filter(function(s) {
-          return !s.is_6555_tx && String(s.branch_id || HQ_B) === String(brId) && isSameDayRecord(s.created_at, now);
+          return String(s.branch_id || HQ_B) === String(brId) && !s.is_6555_tx && isSameDayRecord(s.created_at, now);
         });
-
-        var todayBox = document.getElementById("sh_today_sold_big_box");
-        if (todayBox) {
+        var soldBox = document.getElementById("sh_today_sold_big_box");
+        if (soldBox) {
           if (!todaySales.length) {
-            todayBox.innerHTML = '<div style="color:#64748b; padding:12px;">Hakuna bidhaa iliyouzwa leo (' + todayKey + ') bado.</div>';
+            soldBox.innerHTML = '<div style="color:#64748b;">Hakuna bidhaa iliyouzwa leo (' + todayKey + ') bado.</div>';
           } else {
             var totalTodayAmt = todaySales.reduce(function(acc, s) { return acc + Number(s.total_amount || 0); }, 0);
             var totalTodayQty = todaySales.reduce(function(acc, s) { return acc + Number(s.quantity || 1); }, 0);
-            todayBox.innerHTML =
-              '<div style="background:#ecfdf5; border:1px solid #6ee7b7; border-radius:7px; padding:7px 9px; margin-bottom:8px; color:#065f46;">' +
-                '<b>Jumla ya Leo:</b> ' + totalTodayQty + ' pcs — <b>TZS ' + money(totalTodayAmt) + '</b>' +
+            soldBox.innerHTML =
+              '<div style="background:#ecfdf5; border:1px solid #10b981; border-radius:8px; padding:7px 9px; margin-bottom:8px; font-weight:bold; color:#065f46;">' +
+                'Jumla Leo: ' + totalTodayQty + ' pcs — TZS ' + money(totalTodayAmt) +
               '</div>' +
               todaySales.map(function(s) {
-                return '<div style="padding:5px 4px; border-bottom:1px dashed #cbd5e1;">' +
-                  '✓ <b>' + escapeHtml(s.product_name || "Bidhaa") + '</b> ×' + Number(s.quantity || 1) +
-                  ' — <b>TZS ' + money(s.total_amount || 0) + '</b>' +
-                  ' <span style="color:#475569; font-size:11px;">(' + escapeHtml(s.swahili_datetime || "") + ')</span>' +
+                return '<div style="padding:5px 2px; border-bottom:1px dashed #cbd5e1;">' +
+                  '• <b>' + escapeHtml(s.product_name || "Bidhaa") + '</b> ×' + Number(s.quantity || 1) +
+                  ' — <b>TZS ' + money(s.total_amount || 0) + '</b> ' +
+                  '<span style="color:#475569; font-size:11px;">(' + escapeHtml(s.swahili_datetime || "") + ')</span>' +
                 '</div>';
               }).join("");
           }
@@ -4818,255 +4711,408 @@
         if (strip40) {
           var catCounts = {};
           SHOP_40_CATEGORIES.forEach(function(c) { catCounts[c] = 0; });
-          visibleProds.forEach(function(p) {
+          brProds.forEach(function(p) {
             var bucket = matchShop40Category(p);
-            catCounts[bucket] = (catCounts[bucket] || 0) + Number(p.stock_qty || 0);
+            catCounts[bucket] = (catCounts[bucket] || 0) + Math.max(0, Number(p.stock_qty || 0));
           });
-          strip40.innerHTML = SHOP_40_CATEGORIES.map(function(catName) {
-            var qtyVal = catCounts[catName] || 0;
-            return '<div class="sh-40-item-card" style="' + (qtyVal <= 3 ? "border-color:#dc2626; background:#fef2f2;" : "") + '">' +
-              '<small>' + escapeHtml(catName) + '</small>' +
-              '<b style="' + (qtyVal <= 3 ? "color:#dc2626;" : "") + '">' + qtyVal + ' pcs</b>' +
+          strip40.innerHTML = SHOP_40_CATEGORIES.map(function(catName, idx) {
+            var cnt = catCounts[catName] || 0;
+            return '<div class="sh-40-item-card">' +
+              '<small>' + (idx + 1) + '. ' + escapeHtml(catName) + '</small>' +
+              '<b>' + cnt + ' pcs</b>' +
             '</div>';
           }).join("");
         }
 
         var histBox = document.getElementById("sh_daily_sales_history_bottom");
         if (histBox) {
-          var brSalesChrono = sortChronologicalBottom((state.sales || []).filter(function(s) {
-            return !s.is_6555_tx && String(s.branch_id || HQ_B) === String(brId);
+          var allBrSales = sortChronologicalBottom((state.sales || []).filter(function(s) {
+            return String(s.branch_id || HQ_B) === String(brId) && !s.is_6555_tx;
           }), "created_at");
-          if (!brSalesChrono.length) {
-            histBox.innerHTML = '<div style="color:#64748b;">Hakuna historia ya mauzo bado.</div>';
+          if (!allBrSales.length) {
+            histBox.textContent = "Hakuna historia ya mauzo bado.";
           } else {
-            histBox.innerHTML = brSalesChrono.map(function(s) {
+            histBox.innerHTML = allBrSales.map(function(s) {
               return '<div class="history-entry-card">' +
-                '<div><b>' + escapeHtml(s.product_name || "Bidhaa") + '</b> ×' + Number(s.quantity || 1) + ' — <b>TZS ' + money(s.total_amount || 0) + '</b></div>' +
-                '<div style="color:#475569; font-size:11px;">' + escapeHtml(s.swahili_datetime || "") + '</div>' +
+                '<b>' + escapeHtml(s.product_name || "Bidhaa") + '</b> ×' + Number(s.quantity || 1) +
+                ' — <b>TZS ' + money(s.total_amount || 0) + '</b><br>' +
+                '<small style="color:#475569;">' + escapeHtml(s.swahili_datetime || "") + '</small>' +
               '</div>';
             }).join("");
           }
         }
       }
 
+      function shStartLeftScan() {
+        var cInp = document.getElementById("sh_left_code_inp");
+        var detEl = document.getElementById("sh_left_item_details");
+        attachHighSpeedScanner("sh_left_cam_wrap", function(code) {
+          if (cInp) cInp.value = code;
+          var found = findShopProductByQuery(code);
+          shLeftPicked = found;
+          if (detEl) {
+            if (found) {
+              detEl.innerHTML = '<b>' + escapeHtml(found.name) + '</b><br>Zilizobaki: <b>' + Number(found.stock_qty || 0) + ' pcs</b><br>Bei: <b style="color:#15803d;">TZS ' + money(found.sell_price || 0) + '</b>';
+            } else {
+              detEl.innerHTML = 'Code <b>' + escapeHtml(code) + '</b> imesomwa — itauzwa kama bidhaa mpya ukiweka bei.';
+            }
+          }
+        }, { continuous: false, imeiOnly: false });
+      }
+
+      function shStartRightScan() {
+        var cInp = document.getElementById("sh_right_code_inp");
+        var detEl = document.getElementById("sh_right_item_details");
+        attachHighSpeedScanner("sh_right_cam_wrap", function(code) {
+          if (cInp) cInp.value = code;
+          var found = findShopProductByQuery(code);
+          shRightPicked = found;
+          if (detEl) {
+            if (found) {
+              detEl.innerHTML = '<b>' + escapeHtml(found.name) + '</b><br>Zilizobaki: <b>' + Number(found.stock_qty || 0) + ' pcs</b><br>Bei: <b style="color:#15803d;">TZS ' + money(found.sell_price || 0) + '</b>';
+            } else {
+              detEl.innerHTML = 'Code <b>' + escapeHtml(code) + '</b> imesomwa — itauzwa kama bidhaa mpya ukiweka bei.';
+            }
+          }
+        }, { continuous: false, imeiOnly: false });
+      }
+
+      function executeShopSideSale(side) {
+        var isLeft = side === "left";
+        var cInp = document.getElementById(isLeft ? "sh_left_code_inp" : "sh_right_code_inp");
+        var detEl = document.getElementById(isLeft ? "sh_left_item_details" : "sh_right_item_details");
+        var rawQ = cInp ? cInp.value.trim() : "";
+        var prod = (isLeft ? shLeftPicked : shRightPicked) || findShopProductByQuery(rawQ);
+
+        if (!prod && !rawQ) {
+          msg("Scan au weka code/jina la bidhaa kwanza.", true);
+          return;
+        }
+        if (prod && Number(prod.stock_qty || 0) <= 0) {
+          msg("Bidhaa " + prod.name + " imeisha stoku!", true);
+          return;
+        }
+
+        var brId = lockedShopBranchId || state.activeBranchId || HQ_B;
+        var empId = state.activeStaffId || "emp-02";
+        var now = new Date();
+        var nowIso = now.toISOString();
+        var itemName = prod ? prod.name : rawQ;
+        var unitPrice = prod ? Number(prod.sell_price || 0) : 0;
+        var unitCost = prod ? Number(prod.cost_price || 0) : 0;
+
+        if (prod) {
+          deductStockQty(prod, 1);
+        }
+
+        var saleId = uid("sale-sh");
+        state.sales.push({
+          id: saleId,
+          product_name: itemName,
+          category: prod ? prod.category : "Bidhaa",
+          sku: prod ? prod.sku : rawQ,
+          branch_id: brId,
+          employee_id: empId,
+          quantity: 1,
+          unit_sold_price: unitPrice,
+          unit_cost_price: unitCost,
+          total_amount: unitPrice,
+          profit_amount: 0,
+          nauli_amount: 0,
+          payment_method: "cash",
+          swahili_datetime: formatFullSwahiliDateTime(now),
+          created_at: nowIso,
+          updated_at: nowIso
+        });
+
+        if (cInp) cInp.value = "";
+        if (isLeft) shLeftPicked = null;
+        else shRightPicked = null;
+        if (detEl) detEl.textContent = "Imeuzwa: " + itemName + " (TZS " + money(unitPrice) + "). Scan nyingine.";
+
+        saveLocalState("Mauzo ya duka yamerekodiwa.");
+        pushSyncSnapshotToSupabase("shop_item_sold", { branch_id: brId, sale_id: saleId, item: itemName });
+        syncAllViewsAuto(true);
+        msg("Imeuzwa: " + itemName + "!");
+      }
+
+      function shSellLeftItem() { executeShopSideSale("left"); }
+      function shSellRightItem() { executeShopSideSale("right"); }
+
+      function renderAll() {
+        fillSelects();
+        var curPg = "hq";
+        for (var i = 0; i < order.length; i++) {
+          var el = document.getElementById("pg_" + order[i]);
+          if (el && el.className.indexOf("on") !== -1) curPg = order[i];
+        }
+        if (curPg === "hq") renderHqAgentsList();
+        if (curPg === "mauzo") renderStockMadukaRebuilt();
+        if (curPg === "stock") {
+          renderStockPageHqBigBoxAnd50Boxes();
+          loadProds();
+        }
+        if (curPg === "commission") renderCommission();
+        if (curPg === "maduka") renderMaduka();
+        if (curPg === "mawasiliano") renderSellerCommunicationConsole();
+        scrollBottomHistoryContainers();
+      }
+
+      function renderMaduka() {
+        var brId = state.activeBranchId || HQ_B;
+        var b = brObj(brId) || state.branches[0];
+        var swSel = document.getElementById("md_switch_br_sel");
+        if (swSel) {
+          swSel.innerHTML = state.branches.map(function(x) {
+            return '<option value="' + escapeAttr(x.id) + '">' + escapeHtml(x.name) + '</option>';
+          }).join("");
+          swSel.value = b ? b.id : HQ_B;
+        }
+        var hdrName = document.getElementById("md_active_header_name");
+        if (hdrName) hdrName.textContent = b ? b.name : "Sehemu ya Ndani";
+        var listEl = document.getElementById("md_list");
+        if (listEl) listEl.innerHTML = "";
+        renderBranchMenuAccordionState();
+      }
+
+      function toggleBranchSectionAccordion(secKey) {
+        var acc = document.getElementById("br_acc_" + secKey);
+        var chev = document.getElementById("br_chev_" + secKey);
+        var card = document.getElementById("br_card_" + secKey);
+        if (!acc) return;
+        var isOpen = acc.classList.contains("open");
+        if (isOpen) {
+          acc.classList.remove("open");
+          if (chev) chev.innerHTML = "&#9656;";
+          if (card) card.classList.remove("active-sec");
+        } else {
+          acc.classList.add("open");
+          if (chev) chev.innerHTML = "&#9662;";
+          if (card) card.classList.add("active-sec");
+        }
+      }
+
+      function renderBranchMenuAccordionState() {
+        var acc = document.getElementById("br_acc_mauzo_wateja");
+        var chev = document.getElementById("br_chev_mauzo_wateja");
+        var card = document.getElementById("br_card_mauzo_wateja");
+        if (acc && !acc.classList.contains("open")) {
+          acc.classList.add("open");
+          if (chev) chev.innerHTML = "&#9662;";
+          if (card) card.classList.add("active-sec");
+        }
+      }
+
+      function openHistoriaInnerFolder() {
+        var modal = document.getElementById("hmFullScreenModal");
+        var content = document.getElementById("hmFullScreenContent");
+        if (!modal || !content) return;
+        var brId = state.activeBranchId || HQ_B;
+        var b = brObj(brId) || state.branches[0];
+        var rows = (state.sales || []).filter(function(r) { return !r.is_6555_tx; });
+
+        var rowsHtml = rows.length
+          ? rows.map(function(r, idx) {
+              return '<tr>' +
+                '<td>' + (idx + 1) + '</td>' +
+                '<td><b>' + escapeHtml(r.product_name || "Bidhaa") + '</b></td>' +
+                '<td>' + Number(r.quantity || 1) + '</td>' +
+                '<td><b>TZS ' + money(r.total_amount || 0) + '</b></td>' +
+                '<td>' + escapeHtml(staffNameById(r.employee_id)) + '</td>' +
+                '<td><small>' + escapeHtml(r.swahili_datetime || "") + '</small></td>' +
+              '</tr>';
+            }).join("")
+          : '<tr><td colspan="6">Hakuna historia ya mauzo bado.</td></tr>';
+
+        content.innerHTML =
+          '<div class="card" style="background:#ffffff; border:2px solid #0e9aa7;">' +
+            '<div class="box-head">' +
+              '<b style="font-size:15px; color:#0f172a;">Historia ya Mauzo — ' + escapeHtml(b ? b.name : "HQ") + '</b>' +
+              '<button type="button" class="b-blue" style="width:auto; padding:7px 14px;" data-act="closeHistoriaInnerFolder">&times; Funga</button>' +
+            '</div>' +
+            '<div style="overflow-x:auto; margin-top:10px;">' +
+              '<table class="sm-item-table">' +
+                '<thead><tr><th>#</th><th>Bidhaa</th><th>Idadi</th><th>Kiasi</th><th>Muuzaji</th><th>Tarehe &amp; Saa</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody>' +
+              '</table>' +
+            '</div>' +
+          '</div>';
+        modal.classList.add("open");
+      }
+
+      function closeHistoriaInnerFolder() {
+        var modal = document.getElementById("hmFullScreenModal");
+        if (modal) modal.classList.remove("open");
+      }
+
       function classifyProductCategory(p) {
         var txt = (String((p && p.category) || "") + " " + String((p && p.name) || "")).toLowerCase();
         if (txt.indexOf("chaj") !== -1) return "chaji";
         if (txt.indexOf("usb") !== -1) return "usb";
-        if (txt.indexOf("betr") !== -1 || txt.indexOf("batter") !== -1) return "battery";
+        if (txt.indexOf("betr") !== -1 || txt.indexOf("batter") !== -1) return "betri";
         if (txt.indexOf("prot") !== -1 || txt.indexOf("kioo") !== -1) return "protector";
+        if (txt.indexOf("ndogo") !== -1) return "simu_ndogo";
+        if (txt.indexOf("kubwa") !== -1) return "simu_kubwa";
+        if (txt.indexOf("used") !== -1) return "simu_used";
         if (txt.indexOf("flash") !== -1) return "flash";
         if (txt.indexOf("mem") !== -1) return "memory";
-        if (txt.indexOf("ndogo") !== -1) return "simu_ndogo";
-        if (txt.indexOf("used") !== -1) return "simu_used";
-        if (txt.indexOf("kubwa") !== -1 || txt.indexOf("simu") !== -1 || txt.indexOf("itel") !== -1 || txt.indexOf("tecno") !== -1 || txt.indexOf("oking") !== -1 || txt.indexOf("kalusi") !== -1 || txt.indexOf("nokia") !== -1 || txt.indexOf("ctel") !== -1) {
-          return "simu_kubwa_mpya";
-        }
         return "other";
       }
 
-      function getCategoryLabelByKey(key) {
+      function getCategoryLabelByKey(k) {
         var map = {
-          chaji: "Chaji zote", usb: "USB zote", battery: "Battery zote", protector: "Protector zote",
-          simu_ndogo: "Simu ndogo zote", simu_kubwa_mpya: "Simu kubwa mpya zote",
-          simu_used: "Simu used zote", flash: "Flash zote", memory: "Memory card zote", other: "Bidhaa zingine"
+          chaji: "Chaji zote", usb: "USB zote", betri: "Battery zote", protector: "Protector zote",
+          simu_ndogo: "Simu ndogo zote", simu_kubwa: "Simu kubwa mpya zote", simu_used: "Simu used zote",
+          flash: "Flash zote", memory: "Memory card zote", other: "Bidhaa zote"
         };
-        return map[key] || "Bidhaa zingine";
+        return map[k] || "Bidhaa zote";
       }
 
       function upsertProductStock(opts) {
         var name = String(opts.name || "").trim();
-        var sku = String(opts.sku || "").trim();
-        var barcod = String(opts.barcod || "").trim();
-        var catLabel = String(opts.category || "Bidhaa zingine").trim();
-        var qtyAdd = Math.max(0, Number(opts.qty || 0));
+        var sku = String(opts.sku || name).trim();
+        var barcod = String(opts.barcod || sku).trim();
+        var catLabel = String(opts.category || "Bidhaa zote").trim();
+        var qty = Math.max(1, parseFloat(opts.qty || 1) || 1);
         var sellPrice = Number(opts.sell_price || 0);
         var costPrice = Number(opts.cost_price || 0);
-        var branchId = opts.branch_id || state.activeBranchId || HQ_B;
+        var branchId = opts.branch_id || HQ_B;
         var assignedEmpId = opts.assigned_emp_id || "";
         var nowIso = new Date().toISOString();
 
-        var existing = null;
-        for (var i = 0; i < state.prods.length; i++) {
-          var p = state.prods[i];
-          var sameEmp = normEmpId(p.assigned_emp_id || "") === normEmpId(assignedEmpId || "");
-          if (!sameEmp && assignedEmpId) continue;
-          var pSku = String(p.sku || "").trim().toLowerCase();
-          var pName = String(p.name || "").trim().toLowerCase();
-          if ((sku && pSku && pSku === sku.toLowerCase()) || (name && pName && pName === name.toLowerCase())) {
-            existing = p;
-            break;
-          }
-        }
+        var existing = (state.prods || []).find(function(p) {
+          var sameEmp = assignedEmpId ? normEmpId(p.assigned_emp_id) === normEmpId(assignedEmpId) : true;
+          var sameBr = String(p.branch_id || HQ_B) === String(branchId);
+          var sameName = String(p.name || "").trim().toLowerCase() === name.toLowerCase();
+          var sameSku = sku && String(p.sku || "").trim().toLowerCase() === sku.toLowerCase();
+          return sameEmp && sameBr && (sameName || sameSku);
+        });
 
         if (existing) {
           var curRem = Number(existing.stock_qty || 0);
-          var prevIni = typeof existing.initial_stock_qty !== "undefined" ? Number(existing.initial_stock_qty || 0) : curRem;
-          existing.stock_qty = curRem + qtyAdd;
-          existing.initial_stock_qty = Math.max(prevIni, curRem) + qtyAdd;
+          var curInit = typeof existing.initial_stock_qty !== "undefined" ? Number(existing.initial_stock_qty || 0) : curRem;
+          existing.stock_qty = curRem + qty;
+          existing.initial_stock_qty = Math.max(curInit, curRem) + qty;
           if (sellPrice > 0) existing.sell_price = sellPrice;
           if (costPrice > 0) existing.cost_price = costPrice;
           if (catLabel) existing.category = catLabel;
           if (assignedEmpId) existing.assigned_emp_id = assignedEmpId;
-          if (branchId) existing.branch_id = branchId;
           existing.updated_at = nowIso;
           return { prod: existing, merged: true };
         }
 
-        var newProd = {
+        var prod = {
           id: uid("prod"),
-          name: name || (sku || "Bidhaa"),
-          sku: sku || ("SKU-" + Date.now().toString().slice(-5)),
-          barcod: barcod || sku || "",
+          name: name,
+          sku: sku,
+          barcod: barcod,
           category: catLabel,
-          stock_qty: qtyAdd,
-          initial_stock_qty: qtyAdd,
+          initial_stock_qty: qty,
+          stock_qty: qty,
           sell_price: sellPrice,
           cost_price: costPrice,
           branch_id: branchId,
-          assigned_emp_id: assignedEmpId || "",
+          assigned_emp_id: assignedEmpId,
           created_at: nowIso,
           updated_at: nowIso
         };
-        state.prods.push(newProd);
-        return { prod: newProd, merged: false };
-      }
-
-      function saveProd() {
-        var kindSel = document.getElementById("st_store_kind_sel");
-        var targetSel = document.getElementById("st_target_entity_sel");
-        var kind = kindSel ? kindSel.value : "wakala";
-        var targetId = targetSel ? targetSel.value : (state.activeStaffId || "emp-02");
-
-        var empId = kind === "wakala" ? (targetId || "emp-02") : (state.activeStaffId || "emp-02");
-        var brId = kind === "wakala" ? ((staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B) : (targetId || HQ_B);
-        var assignedEmp = kind === "wakala" ? empId : "";
-
-        var cat = document.getElementById("st_elec_cat").value;
-        var sku = document.getElementById("st_sku").value.trim();
-        var name = document.getElementById("st_name").value.trim();
-        var barcod = document.getElementById("st_code").value.trim();
-        var qty = Math.max(1, parseInt(document.getElementById("st_qty").value || "1", 10) || 1);
-        var sell = parseFloat(document.getElementById("st_sell").value);
-        var cost = parseFloat(document.getElementById("st_cost").value);
-        var sellVal = isNaN(sell) ? 0 : sell;
-        var costVal = isNaN(cost) ? sellVal : cost;
-
-        if (!name) {
-          msg("Andika jina la simu / bidhaa mwenyewe.", true);
-          return;
-        }
-        var res = upsertProductStock({
-          name: name, sku: sku, barcod: barcod, category: cat,
-          qty: qty, sell_price: sellVal, cost_price: costVal,
-          branch_id: brId, assigned_emp_id: assignedEmp
-        });
-        document.getElementById("st_sku").value = "";
-        document.getElementById("st_name").value = "";
-        document.getElementById("st_code").value = "";
-        document.getElementById("st_qty").value = "";
-        document.getElementById("st_sell").value = "";
-        document.getElementById("st_cost").value = "";
-        saveLocalState("Stoku imehifadhiwa.");
-        pushSyncSnapshotToSupabase("stock_saved", { prod_id: res.prod.id, emp_id: assignedEmp });
-        syncAllViewsAuto(true);
-        msg(res.prod.name + " ×" + qty + " imehifadhiwa!");
+        state.prods.push(prod);
+        return { prod: prod, merged: false };
       }
 
       function sendStockDirectlyToBranch() {
+        stopScan();
         var kindSel = document.getElementById("st_store_kind_sel");
         var targetSel = document.getElementById("st_target_entity_sel");
         var kind = kindSel ? kindSel.value : "wakala";
         var targetId = targetSel ? targetSel.value : (state.activeStaffId || "emp-02");
 
-        var empId = kind === "wakala" ? (targetId || "emp-02") : (state.activeStaffId || "emp-02");
-        var brId = kind === "wakala" ? ((staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B) : (targetId || HQ_B);
-        var assignedEmp = kind === "wakala" ? empId : "";
+        var empId = (kind === "wakala") ? (targetId || "emp-02") : (state.activeStaffId || "emp-02");
+        var brId = (kind === "wakala") ? ((staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B) : (targetId || HQ_B);
 
         var cat = document.getElementById("st_elec_cat").value;
         var sku = document.getElementById("st_sku").value.trim();
-        var name = document.getElementById("st_name").value.trim();
-        var barcod = document.getElementById("st_code").value.trim();
-        var qty = Math.max(1, parseInt(document.getElementById("st_qty").value || "1", 10) || 1);
-        var sell = parseFloat(document.getElementById("st_sell").value);
-        var cost = parseFloat(document.getElementById("st_cost").value);
-        var sellVal = isNaN(sell) ? 0 : sell;
-        var costVal = isNaN(cost) ? sellVal : cost;
+        var rawName = document.getElementById("st_name").value.trim();
+        var code = document.getElementById("st_code").value.trim();
+        var qty = Math.max(1, parseFloat(document.getElementById("st_qty").value || "1") || 1);
+        var sell = parseFloat(document.getElementById("st_sell").value || "0") || 0;
+        var cost = parseFloat(document.getElementById("st_cost").value || "0") || 0;
 
-        if (!name) {
-          msg("Andika jina la simu / bidhaa mwenyewe.", true);
+        if (!rawName) {
+          msg("Andika jina la simu / bidhaa mwenyewe kwanza.", true);
+          var nEl = document.getElementById("st_name");
+          if (nEl) nEl.focus();
           return;
         }
+
         var res = upsertProductStock({
-          name: name, sku: sku, barcod: barcod, category: cat,
-          qty: qty, sell_price: sellVal, cost_price: costVal,
-          branch_id: brId, assigned_emp_id: assignedEmp
+          name: rawName,
+          sku: sku || rawName,
+          barcod: code || sku || rawName,
+          category: cat,
+          qty: qty,
+          sell_price: sell,
+          cost_price: cost,
+          branch_id: brId,
+          assigned_emp_id: empId
         });
-        if (assignedEmp) {
-          state.activeStaffId = assignedEmp;
-          persistStaffVault(assignedEmp);
+        var prod = res.prod;
+
+        if (kind === "wakala") {
+          state.activeStaffId = empId;
+          if (portalConfig) portalConfig.empId = empId;
+        } else {
+          state.activeBranchId = brId;
         }
+
         document.getElementById("st_sku").value = "";
         document.getElementById("st_name").value = "";
         document.getElementById("st_code").value = "";
         document.getElementById("st_qty").value = "";
         document.getElementById("st_sell").value = "";
         document.getElementById("st_cost").value = "";
+
+        persistStaffVault(empId);
         saveLocalState("Stoku imetumwa live.");
-        pushSyncSnapshotToSupabase("stock_sent_live", { prod_id: res.prod.id, emp_id: assignedEmp });
+        pushSyncSnapshotToSupabase("stock_sent_live", { prod_id: prod.id, employee_id: empId, branch_id: brId, qty: qty });
         syncAllViewsAuto(true);
-        msg(res.prod.name + " ×" + qty + " imetumwa live!");
+        msg("Stoku ya " + prod.name + " (" + qty + " pcs) imeingia na kusomana live!");
       }
 
+      function saveProd() { sendStockDirectlyToBranch(); }
+
       function loadProds() {
-        populateStockPageSelectors();
         renderStockPageHqBigBoxAnd50Boxes();
-        var box = document.getElementById("st_list");
-        if (!box) return;
-        var kindSel = document.getElementById("st_store_kind_sel");
-        var targetSel = document.getElementById("st_target_entity_sel");
-        var kind = kindSel ? kindSel.value : "wakala";
-        var targetId = targetSel ? targetSel.value : (state.activeStaffId || "emp-02");
-
-        var filtered = (state.prods || []).filter(function(p) {
-          if (kind === "wakala") {
-            return normEmpId(p.assigned_emp_id) === normEmpId(targetId);
-          }
-          return String(p.branch_id || HQ_B) === String(targetId);
-        });
-
-        if (!filtered.length) {
-          box.innerHTML = "Hakuna stoku iliyowekwa kwa aliyechaguliwa bado.";
+        var el = document.getElementById("st_list");
+        if (!el) return;
+        var list = state.prods || [];
+        if (!list.length) {
+          el.textContent = "Hakuna stoku iliyohifadhiwa bado.";
           return;
         }
-
-        box.innerHTML = filtered.map(function(p) {
-          var rem = Number(p.stock_qty || 0);
-          return '<div style="padding:7px 4px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">' +
-            '<div><b>' + escapeHtml(p.name) + '</b> — <b>' + rem + ' pcs</b> | Bei: <b>TZS ' + money(p.sell_price || 0) + '</b></div>' +
-            '<button type="button" class="del-btn" data-act="delProd" data-id="' + escapeAttr(p.id) + '">Futa</button>' +
+        el.innerHTML = "<b>Stoku Zote Zilizopo (" + list.length + "):</b><br>" + list.map(function(p) {
+          return '<div style="padding:5px 0; border-bottom:1px dashed #cbd5e1;">' +
+            '<b>' + escapeHtml(p.name) + '</b> — Baki: <b>' + Number(p.stock_qty || 0) + ' pcs</b> | Bei: <b>TZS ' + money(p.sell_price || 0) + '</b>' +
+            (p.assigned_emp_id ? (' | Wakala: <b>' + escapeHtml(staffNameById(p.assigned_emp_id)) + '</b>') : '') +
           '</div>';
         }).join("");
       }
 
-      function delProd(id) {
-        state.prods = state.prods.filter(function(p) { return String(p.id) !== String(id); });
-        saveLocalState("Stoku imefutwa.");
-        pushSyncSnapshotToSupabase("stock_deleted", { prod_id: id });
-        syncAllViewsAuto(true);
-        msg("Stoku imefutwa.");
-      }
-
       function scanStock() {
-        var skuInp = document.getElementById("st_sku");
-        var codeInp = document.getElementById("st_code");
-        var nmInp = document.getElementById("st_name");
         attachHighSpeedScanner("st_cam_wrap", function(code) {
           var strict = extractStrictImeisOnly(code, "");
-          if (skuInp) skuInp.value = strict.imei1 || code;
-          if (codeInp && strict.imei2) codeInp.value = strict.imei2;
-          if (nmInp) nmInp.focus();
-          msg("IMEI / Code imesomwa: " + (strict.imei1 || code));
+          var skuInp = document.getElementById("st_sku");
+          var codeInp = document.getElementById("st_code");
+          var nameInp = document.getElementById("st_name");
+          if (strict.found) {
+            if (skuInp) skuInp.value = strict.imei1;
+            if (codeInp) codeInp.value = strict.imei2;
+            msg("IMEI imesomwa mara moja: " + strict.imei1);
+          } else {
+            if (skuInp) skuInp.value = code;
+            msg("Code imesomwa: " + code);
+          }
+          if (nameInp && !nameInp.value.trim()) nameInp.focus();
         }, { continuous: false, imeiOnly: false });
       }
 
@@ -5082,254 +5128,68 @@
         ["qrView", "sm_phone_cam_wrap", "sm_acc_cam_wrap", "st_cam_wrap", "sh_left_cam_wrap", "sh_right_cam_wrap"].forEach(function(id) {
           hideScanContainer(id);
         });
-        var sr = document.getElementById("qrStopRow");
-        if (sr) sr.style.display = "none";
-      }
-
-      function renderCommission() {
-        if (isStaffOnlyView || isShopScanPortalView) return;
-        runMonthlyFirstResetCheck();
-        updatePortalSwahiliClock();
-
-        var sel = document.getElementById("cm_emp_sel");
-        var empId = (sel && sel.value) ? sel.value : (state.activeStaffId || "emp-02");
-        state.activeStaffId = empId;
-
-        var st = calcStaffStats(empId);
-        var staffRec = staffObj(empId);
-        var brName = (staffRec && staffRec.branch_id) ? brLabel(staffRec.branch_id) : "HQ";
-        var now = new Date();
-        var monthLabel = getCurrentSwahiliMonthName(now);
-
-        var cmDetail = document.getElementById("cm_detail");
-        var cmBadge = document.getElementById("cm_store_type_badge");
-        if (cmDetail) cmDetail.innerHTML = "<b>" + escapeHtml(staffNameById(empId)) + "</b>";
-        if (cmBadge) cmBadge.textContent = brName;
-
-        var cmNauli = document.getElementById("cm_nauli");
-        var cmKitaji = document.getElementById("cm_kitaji_amount");
-        var cmItemsUntil = document.getElementById("cm_items_until_date");
-        if (cmNauli) cmNauli.textContent = "TZS " + money(st.nauli);
-        if (cmKitaji) cmKitaji.textContent = "TZS " + money(st.sales);
-        if (cmItemsUntil) cmItemsUntil.textContent = String(st.itemsCnt);
-
-        renderDailyCombinedSoldNames(empId);
-
-        var cmGross = document.getElementById("cm_gross");
-        var cmOwner45 = document.getElementById("cm_owner_45_val");
-        var cmSeller55 = document.getElementById("cm_seller_55_val");
-        var totalGross = st.grossProfit;
-        var owner45 = Math.round(totalGross * 0.45);
-        var seller55 = Math.round(totalGross * 0.55);
-        if (cmGross) cmGross.textContent = "TZS " + money(totalGross);
-        if (cmOwner45) cmOwner45.textContent = "TZS " + money(owner45);
-        if (cmSeller55) cmSeller55.textContent = "TZS " + money(seller55);
-
-        var pendBox = document.getElementById("cm_pending_list");
-        if (pendBox) {
-          var empHist = sortChronologicalBottom((state.hqStaffHistory || []).filter(function(h) {
-            return normEmpId(h.employee_id) === normEmpId(empId);
-          }), "created_at");
-
-          if (!empHist.length) {
-            pendBox.innerHTML = '<div class="hq-pending-empty-slot">Hakuna ripoti iliyotumwa.</div>';
-          } else {
-            pendBox.innerHTML = empHist.map(function(h) {
-              var slotsHtml = (h.slots || []).map(function(sl) {
-                return '<div>• <b>' + escapeHtml(sl.name || "Bidhaa") + '</b> ×' + Number(sl.qty || 1) + ' — Bei: <b>TZS ' + money(sl.price || 0) + '</b></div>';
-              }).join("");
-              var profitVal = Number(h.profit_total || 0);
-              var c55 = Number(h.comm_55 || 0);
-              var o45 = Number(h.owner_45 || 0);
-              var isApproved = !!h.approved;
-              return '<div class="pending-bundle-card">' +
-                '<div class="box-head"><b>' + escapeHtml(staffNameById(h.employee_id)) + '</b><span class="elec-pcs-badge">' + escapeHtml(h.swahili_datetime || "") + '</span></div>' +
-                '<div style="margin-top:4px;">' + slotsHtml + '</div>' +
-                '<div style="margin-top:4px;">Mauzo: <b>TZS ' + money(h.total_amount || 0) + '</b> | Nauli: <b>TZS ' + money(h.nauli || 0) + '</b> | Faida: <b>TZS ' + money(profitVal) + '</b></div>' +
-                '<div style="margin-top:2px; color:#065f46;">Muuzaji 55%: <b>TZS ' + money(c55) + '</b> | Mmiliki 45%: <b>TZS ' + money(o45) + '</b> | Hali: <b>' + (isApproved ? "Imethibitishwa" : "Inasubiri") + '</b></div>' +
-                '<div class="hq-profit-fill-box">' +
-                  '<input id="hq_profit_inp_' + escapeAttr(h.id) + '" type="number" step="any" min="0" placeholder="Andika faida (TZS)..." value="' + (profitVal > 0 ? profitVal : "") + '" />' +
-                  '<button type="button" class="b-green" data-act="hqConfirmReportProfit" data-hid="' + escapeAttr(h.id) + '">Thibitisha Faida &amp; 55%</button>' +
-                '</div>' +
-              '</div>';
-            }).join("");
-          }
-        }
-
-        var txBox = document.getElementById("cm_6555_live_feed");
-        var txBadge = document.getElementById("cm_6555_total_badge");
-        if (txBox) {
-          var empTx = sortChronologicalBottom((state.tx6555Incoming || []).filter(function(t) {
-            return normEmpId(t.employee_id) === normEmpId(empId);
-          }), "created_at");
-          var sumTx = empTx.reduce(function(acc, t) { return acc + Number(t.amount || 0); }, 0);
-          if (txBadge) txBadge.textContent = empTx.length ? ("Jumla: TZS " + money(sumTx)) : "";
-          if (!empTx.length) {
-            txBox.innerHTML = '<div style="color:#64748b; font-size:12px;">Hakuna muamala wa TigoPesa 0655255830 uliotumwa na wakala huyu bado.</div>';
-          } else {
-            txBox.innerHTML = empTx.map(function(t) {
-              return '<div class="hq-6555-msg-card">' +
-                '<div><b>' + escapeHtml(t.ref_note || ("TigoPesa " + TX_SOURCE_NUMBER)) + '</b></div>' +
-                '<div style="margin-top:3px;">Kiasi: <b>TZS ' + money(t.amount || 0) + '</b> — <span style="color:#475569; font-size:11px;">' + escapeHtml(t.swahili_datetime || "") + '</span></div>' +
-              '</div>';
-            }).join("");
-          }
-        }
-
-        var promo = getStaffPhonePromo(empId);
-        var bData = getStaffBonusBreakdown(empId);
-        var cycle = bData.cycle;
-        var mLbl = document.getElementById("cm_promo_month_label");
-        var tQtyInp = document.getElementById("cm_phone_target_qty");
-        var bAmtInp = document.getElementById("cm_phone_target_bonus");
-        if (mLbl) mLbl.textContent = monthLabel;
-        if (tQtyInp && document.activeElement !== tQtyInp) tQtyInp.value = String(promo.targetQty);
-        if (bAmtInp && document.activeElement !== bAmtInp) bAmtInp.value = promo.bonusAmount > 0 ? String(promo.bonusAmount) : "";
-
-        var dtBadge = document.getElementById("cm_target_date_badge");
-        var wTarget = document.getElementById("cm_written_target_val");
-        var rTarget = document.getElementById("cm_reached_target_val");
-        var remTarget = document.getElementById("cm_remaining_target_val");
-        if (dtBadge) dtBadge.textContent = formatShortSwahiliDate(now);
-        if (wTarget) wTarget.textContent = String(cycle.targetQty);
-        if (rTarget) rTarget.textContent = String(cycle.reachedCount);
-        if (remTarget) remTarget.textContent = String(cycle.remainingToNextTarget);
-
-        var hTotalEl = document.getElementById("cm_harvested_bonus_total");
-        var pTotalEl = document.getElementById("cm_pending_bonus_total");
-        var hListEl = document.getElementById("cm_harvested_bonus_list");
-        if (hTotalEl) hTotalEl.textContent = "TZS " + money(bData.harvestedTotal);
-        if (pTotalEl) pTotalEl.textContent = "TZS " + money(bData.pendingBonusTotal);
-        if (hListEl) {
-          hListEl.innerHTML = bData.harvestedList.length
-            ? bData.harvestedList.map(function(b) {
-                return '<div class="bonus-harvest-item">✓ <b>TZS ' + money(b.amount || 0) + '</b> — ' + escapeHtml(b.note || "Bonasi") + '</div>';
-              }).join("")
-            : "Hakuna bonasi iliyovunwa bado.";
-        }
-
-        var histBox = document.getElementById("cm_hq_staff_history");
-        if (histBox) {
-          var allEmpSales = sortChronologicalBottom((state.sales || []).filter(function(s) {
-            return normEmpId(s.employee_id) === normEmpId(empId);
-          }), "created_at");
-          if (!allEmpSales.length) {
-            histBox.innerHTML = "Hakuna historia.";
-          } else {
-            histBox.innerHTML = allEmpSales.map(function(s) {
-              return '<div class="history-entry-card">' +
-                '<div><b>' + escapeHtml(s.product_name || "Bidhaa") + '</b> ×' + Number(s.quantity || 1) + ' — <b>TZS ' + money(s.total_amount || 0) + '</b></div>' +
-                '<div style="color:#475569; font-size:11px;">' + escapeHtml(s.swahili_datetime || "") + '</div>' +
-              '</div>';
-            }).join("");
-          }
-        }
-      }
-
-      function hqConfirmReportProfit(histId) {
-        if (isStaffOnlyView || isShopScanPortalView) return;
-        var h = (state.hqStaffHistory || []).find(function(x) { return String(x.id) === String(histId); });
-        if (!h) return;
-        var pInp = document.getElementById("hq_profit_inp_" + histId);
-        var profitAmt = Math.max(0, parseFloat(pInp ? pInp.value : (h.profit_total || 0)) || 0);
-        var c55 = Math.round(profitAmt * 0.55);
-        var o45 = Math.round(profitAmt * 0.45);
-        var nowIso = new Date().toISOString();
-
-        h.profit_total = profitAmt;
-        h.comm_55 = c55;
-        h.owner_45 = o45;
-        h.profit_entered = true;
-        h.approved = true;
-        h.updated_at = nowIso;
-
-        var sIds = Array.isArray(h.sale_ids) ? h.sale_ids : [];
-        if (sIds.length) {
-          var perSaleProfit = profitAmt / sIds.length;
-          (state.sales || []).forEach(function(s) {
-            if (sIds.indexOf(String(s.id)) !== -1) {
-              s.profit_amount = perSaleProfit;
-              s.updated_at = nowIso;
-              setSaleApproved(s.id, true);
-            }
-          });
-        }
-
-        var empId = h.employee_id || state.activeStaffId || "emp-02";
-        persistStaffVault(empId);
-        saveLocalState("Faida na kamisheni ya 55% vimethibitishwa.");
-        pushSyncSnapshotToSupabase("hq_profit_confirmed", { hist_id: histId, employee_id: empId, profit: profitAmt, comm_55: c55 });
-        syncAllViewsAuto(true);
-        msg("Faida TZS " + money(profitAmt) + " imethibitishwa — Muuzaji 55%: TZS " + money(c55));
+        var stopRow = document.getElementById("qrStopRow");
+        if (stopRow) stopRow.style.display = "none";
       }
 
       function restorePortalDraftInputs(empId) {
         var nauliInp = document.getElementById("pt_nauli_input");
-        if (!nauliInp) return;
         var draft = (state.draftsByStaff && state.draftsByStaff[empId]) ? state.draftsByStaff[empId] : null;
-        if (draft && typeof draft.nauli !== "undefined") {
-          nauliInp.value = String(draft.nauli || "");
-        } else {
-          nauliInp.value = "";
+        if (nauliInp) {
+          nauliInp.value = (draft && draft.nauli) ? draft.nauli : "";
         }
-        updateNauliMissingRedStyle(empId, false);
+      }
+
+      function savePortalDraftInputs(empId) {
+        if (!empId) return;
+        if (!state.draftsByStaff || typeof state.draftsByStaff !== "object") state.draftsByStaff = {};
+        var nauliInp = document.getElementById("pt_nauli_input");
+        state.draftsByStaff[empId] = {
+          nauli: nauliInp ? nauliInp.value : ""
+        };
+        persistStaffVault(empId);
+        saveLocalState("Draft imehifadhiwa.");
       }
 
       function syncPortalIdentityHeaders() {
         var empId = resolveCurrentAgentId();
-        var mLbl = document.getElementById("pt_promo_month_label");
-        if (mLbl) mLbl.textContent = getCurrentSwahiliMonthName(new Date());
-        var st = calcStaffStats(empId);
-        var elInit = document.getElementById("pt_st_init");
-        var elUsed = document.getElementById("pt_st_used");
-        var elRem = document.getElementById("pt_st_rem");
-        var elTypes = document.getElementById("pt_st_types_cnt");
-        if (elInit) elInit.textContent = String(st.initStock);
-        if (elUsed) elUsed.textContent = String(st.usedStock);
-        if (elRem) elRem.textContent = String(st.remStock);
-        if (elTypes) elTypes.textContent = String(st.empProds.length);
-
-        var stockList = document.getElementById("pt_agent_stock_list");
-        if (stockList) {
-          stockList.innerHTML = st.empProds.length
-            ? st.empProds.map(function(p) {
-                return '<div style="padding:5px 0; border-bottom:1px dashed #cbd5e1;">• <b>' + escapeHtml(p.name) + '</b> — Baki: <b>' + Number(p.stock_qty || 0) + ' pcs</b> | Bei: <b>TZS ' + money(p.sell_price || 0) + '</b></div>';
-              }).join("")
-            : "Hakuna stoku iliyowekwa bado.";
-        }
+        var brId = (portalConfig && portalConfig.brId) || (staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B;
+        var uEl = document.getElementById("brandBannerUser");
+        var rEl = document.getElementById("brandBannerRole");
+        var bEl = document.getElementById("brandBannerBranch");
+        if (uEl) uEl.textContent = staffNameById(empId);
+        if (rEl) rEl.textContent = "wakala wa mauzo";
+        if (bEl) bEl.textContent = "MFUMO WA WAKALA";
+        var monthLabel = getCurrentSwahiliMonthName(new Date());
+        var ptMonthLbl = document.getElementById("pt_promo_month_label");
+        if (ptMonthLbl) ptMonthLbl.textContent = monthLabel;
+        if (!brId) state.activeBranchId = HQ_B;
       }
 
-      function renderPortalApprovedComm() {
-        var empId = resolveCurrentAgentId();
-        var histBox = document.getElementById("pt_tx_history_list");
-        if (!histBox) return;
-        var empSales = sortChronologicalBottom((state.sales || []).filter(function(s) {
-          return normEmpId(s.employee_id) === normEmpId(empId);
-        }), "created_at");
-
-        if (!empSales.length) {
-          histBox.innerHTML = "Hakuna mauzo yaliyorekodiwa bado.";
-          return;
-        }
-        histBox.innerHTML = empSales.map(function(s) {
-          return '<div class="history-entry-card">' +
-            '<div><b>' + escapeHtml(s.product_name || "Bidhaa") + '</b> ×' + Number(s.quantity || 1) + ' — <b>TZS ' + money(s.total_amount || 0) + '</b></div>' +
-            '<div style="color:#475569; font-size:11px;">' + escapeHtml(s.swahili_datetime || "") + '</div>' +
-          '</div>';
-        }).join("");
+      function scrollPortalToPage(idx) {
+        var track = document.getElementById("portalSwipeTrack");
+        if (!track) return;
+        var pageIdx = parseInt(idx, 10) || 0;
+        track.scrollTo({ left: pageIdx * track.clientWidth, behavior: "smooth" });
       }
 
       function ptSendReportToHQ() {
         var empId = resolveCurrentAgentId();
         var brId = (portalConfig && portalConfig.brId) || (staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B;
-        var nauliInp = document.getElementById("pt_nauli_input");
-        var rawNauliStr = nauliInp ? String(nauliInp.value || "").trim() : "";
-        var nauliVal = parseFloat(rawNauliStr || "0") || 0;
+        state.activeStaffId = empId;
+        state.activeBranchId = brId;
+        if (portalConfig) portalConfig.empId = empId;
 
-        if (!rawNauliStr || nauliVal <= 0) {
+        var nauliInp = document.getElementById("pt_nauli_input");
+        var nauliVal = nauliInp ? (parseFloat(nauliInp.value) || 0) : 0;
+
+        if (!nauliInp || nauliInp.value.trim() === "" || nauliVal <= 0) {
           updateNauliMissingRedStyle(empId, true);
-          if (nauliInp) nauliInp.focus();
-          msg("Jaza kiasi cha nauli kwenye kibox chekundu kwanza ili kufunga hesabu na kutuma HQ.", true);
+          if (nauliInp) {
+            nauliInp.style.display = "block";
+            nauliInp.focus();
+          }
+          msg("Hujajaza nauli — jaza nauli kwenye kibox chekundu ili kufunga hesabu na kutuma HQ.", true);
           return;
         }
 
@@ -5340,25 +5200,19 @@
         var nowIso = now.toISOString();
         var todayKey = getLocalDayKey(now);
 
-        if (!state.draftsByStaff) state.draftsByStaff = {};
-        state.draftsByStaff[empId] = { nauli: String(nauliVal) };
-
-        var todaySales = (state.sales || []).filter(function(s) {
-          return normEmpId(s.employee_id) === normEmpId(empId) && !s.is_6555_tx && isSameDayRecord(s.created_at, now);
+        var todaySales = (state.sales || []).filter(function(r) {
+          return normEmpId(r.employee_id) === normEmpId(empId) && !r.is_6555_tx && isSameDayRecord(r.created_at, now);
         });
 
-        todaySales.forEach(function(s) {
-          s.nauli_amount = (Number(s.nauli_amount || 0) === 0) ? nauliVal : Number(s.nauli_amount || 0);
-          s.updated_at = nowIso;
-        });
-
-        var totalTodayAmt = todaySales.reduce(function(acc, s) { return acc + Number(s.total_amount || 0); }, 0);
+        var totalAmount = todaySales.reduce(function(acc, s) { return acc + Number(s.total_amount || 0); }, 0);
+        var saleIds = todaySales.map(function(s) { return s.id; });
         var slots = todaySales.map(function(s, idx) {
           return {
             slot: idx + 1,
             name: s.product_name || "Bidhaa",
             imei: s.imei || "",
             imei2: s.imei2 || "",
+            barcode: s.sku || "",
             qty: Number(s.quantity || 1),
             price: Number(s.unit_sold_price || s.total_amount || 0),
             isPhone: isPhoneSaleRecord(s)
@@ -5367,23 +5221,26 @@
 
         if (!Array.isArray(state.hqStaffHistory)) state.hqStaffHistory = [];
         var existingTodayHist = state.hqStaffHistory.find(function(h) {
-          return normEmpId(h.employee_id) === normEmpId(empId) && isSameDayRecord(h.created_at, now);
+          return normEmpId(h.employee_id) === normEmpId(empId) && isSameDayRecord(h.created_at, now) && !h.approved;
         });
 
+        var histId = existingTodayHist ? existingTodayHist.id : uid("hist");
         if (existingTodayHist) {
-          existingTodayHist.nauli = nauliVal;
-          existingTodayHist.total_amount = totalTodayAmt;
           existingTodayHist.slots = slots;
+          existingTodayHist.sale_ids = saleIds;
+          existingTodayHist.total_amount = totalAmount;
+          existingTodayHist.nauli = nauliVal;
+          existingTodayHist.approved = false;
           existingTodayHist.swahili_datetime = formatFullSwahiliDateTime(now);
           existingTodayHist.updated_at = nowIso;
         } else {
           appendBottomHistoryAuto(state.hqStaffHistory, {
-            id: uid("hist-close"),
+            id: histId,
             employee_id: empId,
             branch_id: brId,
             slots: slots,
-            sale_ids: todaySales.map(function(s) { return s.id; }),
-            total_amount: totalTodayAmt,
+            sale_ids: saleIds,
+            total_amount: totalAmount,
             nauli: nauliVal,
             profit_total: 0,
             comm_55: 0,
@@ -5396,239 +5253,357 @@
           });
         }
 
-        if (!state.closedDaysByStaff) state.closedDaysByStaff = {};
+        if (!state.closedDaysByStaff || typeof state.closedDaysByStaff !== "object") state.closedDaysByStaff = {};
         if (!state.closedDaysByStaff[normEmpId(empId)]) state.closedDaysByStaff[normEmpId(empId)] = {};
         state.closedDaysByStaff[normEmpId(empId)][todayKey] = true;
 
-        var stEl = document.getElementById("pt_hq_send_status");
-        if (stEl) {
-          stEl.textContent = "Hesabu imefungwa na kutumwa HQ (Nauli: TZS " + money(nauliVal) + ").";
+        if (state.draftsByStaff && state.draftsByStaff[empId]) {
+          state.draftsByStaff[empId].nauli = "";
+        }
+        if (nauliInp) {
+          nauliInp.value = "";
+          nauliInp.style.display = "none";
+        }
+
+        var stBox = document.getElementById("pt_hq_send_status");
+        if (stBox) {
+          stBox.textContent = "Hesabu imefungwa na kutumwa HQ live! (Nauli: TZS " + money(nauliVal) + ")";
         }
 
         flushTargetAndStatBoxesNow(empId);
         renderPortalApprovedComm();
         persistStaffVault(empId);
         saveLocalState("Hesabu imefungwa na kutumwa HQ.");
-        pushSyncSnapshotToSupabase("agent_close_day_report", { employee_id: empId, nauli: nauliVal, day: todayKey });
-        msg("Hesabu imefungwa na kutumwa HQ (Nauli: TZS " + money(nauliVal) + ")!");
+        pushSyncSnapshotToSupabase("agent_close_day_sent_hq", { history_id: histId, employee_id: empId, nauli: nauliVal });
+        syncAllViewsAuto(true);
+        msg("Hesabu imefungwa na kutumwa HQ live!");
       }
 
-      function scrollPortalToPage(pidx) {
-        var track = document.getElementById("portalSwipeTrack");
-        if (!track) return;
-        var idx = parseInt(pidx, 10) || 0;
-        track.scrollTo({ left: idx * track.clientWidth, behavior: "smooth" });
-        syncPortalIdentityHeaders();
-      }
+      function renderPortalApprovedComm() {
+        var empId = resolveCurrentAgentId();
+        var st = calcStaffStats(empId);
+        var now = new Date();
+        var todayKey = getLocalDayKey(now);
+        var closedToday = isDayClosedForAgent(empId, todayKey);
 
-      function renderMaduka() {
-        var brId = state.activeBranchId || HQ_B;
-        var b = brObj(brId) || state.branches[0] || { id: HQ_B, name: "HQ", region: "HQ", phone: "" };
-        var hName = document.getElementById("md_active_header_name");
-        if (hName) hName.textContent = b.name;
+        var stInit = document.getElementById("pt_st_init");
+        var stUsed = document.getElementById("pt_st_used");
+        var stRem = document.getElementById("pt_st_rem");
+        var stTypes = document.getElementById("pt_st_types_cnt");
+        if (stInit) stInit.textContent = String(st.initStock);
+        if (stUsed) stUsed.textContent = String(st.usedStock);
+        if (stRem) stRem.textContent = String(st.remStock);
+        if (stTypes) stTypes.textContent = String(st.empProds.length);
 
-        var swSel = document.getElementById("md_switch_br_sel");
-        if (swSel) {
-          swSel.innerHTML = state.branches.map(function(x) {
-            return '<option value="' + escapeAttr(x.id) + '">' + escapeHtml(x.name) + '</option>';
-          }).join("");
-          swSel.value = b.id;
+        var stListEl = document.getElementById("pt_agent_stock_list");
+        if (stListEl) {
+          stListEl.innerHTML = st.empProds.length
+            ? st.empProds.map(function(p) {
+                return '<div style="padding:5px 0; border-bottom:1px dashed #bae6fd;">' +
+                  '<b>' + escapeHtml(p.name) + '</b> — Zilizobaki: <b>' + Number(p.stock_qty || 0) + ' pcs</b> | Bei: <b>TZS ' + money(p.sell_price || 0) + '</b>' +
+                '</div>';
+              }).join("")
+            : "Hakuna stoku iliyowekwa bado.";
         }
 
-        var listEl = document.getElementById("md_list");
-        if (listEl) {
-          listEl.innerHTML =
-            '<div style="font-size:12px; color:#334155;">' +
-              '<b>Kitengo:</b> ' + escapeHtml(b.name) + ' | <b>Eneo:</b> ' + escapeHtml(b.region || "-") + ' | <b>Simu:</b> ' + escapeHtml(b.phone || "-") +
-            '</div>';
+        var histEl = document.getElementById("pt_tx_history_list");
+        if (histEl) {
+          var todayRows = closedToday ? [] : sortChronologicalBottom((st.rows || []).filter(function(r) {
+            return !r.is_6555_tx && isSameDayRecord(r.created_at, now);
+          }), "created_at");
+          var agentHistRows = sortChronologicalBottom((state.hqStaffHistory || []).filter(function(h) {
+            return normEmpId(h.employee_id) === normEmpId(empId);
+          }), "created_at");
+
+          var combinedItems = [];
+          todayRows.forEach(function(r) {
+            combinedItems.push({
+              ts: r.created_at ? new Date(r.created_at).getTime() : 0,
+              html: '<div class="history-entry-card">' +
+                '<b>' + escapeHtml(r.product_name || "Bidhaa") + '</b> ×' + Number(r.quantity || 1) +
+                ' — <b>TZS ' + money(r.total_amount || 0) + '</b><br>' +
+                '<small style="color:#475569;">' + escapeHtml(r.swahili_datetime || "") + '</small>' +
+              '</div>'
+            });
+          });
+          agentHistRows.forEach(function(h) {
+            combinedItems.push({
+              ts: h.created_at ? new Date(h.created_at).getTime() : 0,
+              html: '<div class="history-entry-card" style="border-left-color:#059669;">' +
+                '<b style="color:#065f46;">Ripoti HQ: TZS ' + money(h.total_amount || 0) + '</b> | Nauli: <b>TZS ' + money(h.nauli || 0) + '</b>' +
+                (h.approved ? (' | Kamisheni: <b style="color:#047857;">TZS ' + money(h.comm_55 || 0) + '</b>') : ' | <span style="color:#b45309;">Inasubiri HQ</span>') + '<br>' +
+                '<small style="color:#475569;">' + escapeHtml(h.swahili_datetime || "") + '</small>' +
+              '</div>'
+            });
+          });
+
+          combinedItems.sort(function(a, b) { return a.ts - b.ts; });
+          histEl.innerHTML = combinedItems.length
+            ? combinedItems.map(function(x) { return x.html; }).join("")
+            : "Hakuna mauzo yaliyorekodiwa bado.";
         }
       }
 
-      function toggleBranchSectionAccordion(secKey) {
-        var body = document.getElementById("br_acc_" + secKey);
-        var chev = document.getElementById("br_chev_" + secKey);
-        if (!body) return;
-        var isOpen = body.classList.contains("open");
-        if (isOpen) {
-          body.classList.remove("open");
-          if (chev) chev.innerHTML = "&#9656;";
-        } else {
-          body.classList.add("open");
-          if (chev) chev.innerHTML = "&#9662;";
+      function renderCommission() {
+        updatePortalSwahiliClock();
+        var sel = document.getElementById("cm_emp_sel");
+        if (!sel) return;
+        var empId = sel.value || state.activeStaffId || (state.staff[0] && state.staff[0].id) || "emp-02";
+        state.activeStaffId = empId;
+
+        var st = calcStaffStats(empId);
+        var bData = getStaffBonusBreakdown(empId);
+        var cycle = bData.cycle;
+        var promo = getStaffPhonePromo(empId);
+
+        var detailEl = document.getElementById("cm_detail");
+        var badgeEl = document.getElementById("cm_store_type_badge");
+        if (detailEl) detailEl.innerHTML = "<b>" + escapeHtml(staffNameById(empId)) + "</b>";
+        if (badgeEl) badgeEl.textContent = "WAKALA";
+
+        var nauliEl = document.getElementById("cm_nauli");
+        var kitajiEl = document.getElementById("cm_kitaji_amount");
+        var itemsEl = document.getElementById("cm_items_until_date");
+        var grossEl = document.getElementById("cm_gross");
+        var owner45El = document.getElementById("cm_owner_45_val");
+        var seller55El = document.getElementById("cm_seller_55_val");
+
+        var histRows = sortChronologicalBottom((state.hqStaffHistory || []).filter(function(h) {
+          return normEmpId(h.employee_id) === normEmpId(empId) && isCurrentMonthRecord(h.created_at, new Date());
+        }), "created_at");
+
+        var totalProfit = histRows.reduce(function(acc, h) { return acc + Number(h.profit_total || 0); }, 0);
+        var totalOwner45 = histRows.reduce(function(acc, h) { return acc + Number(h.owner_45 || 0); }, 0);
+        var totalSeller55 = histRows.reduce(function(acc, h) { return acc + Number(h.comm_55 || 0); }, 0);
+
+        if (nauliEl) nauliEl.textContent = "TZS " + money(st.nauli);
+        if (kitajiEl) kitajiEl.textContent = "TZS " + money(st.sales);
+        if (itemsEl) itemsEl.textContent = String(st.itemsCnt);
+        if (grossEl) grossEl.textContent = "TZS " + money(totalProfit);
+        if (owner45El) owner45El.textContent = "TZS " + money(totalOwner45);
+        if (seller55El) seller55El.textContent = "TZS " + money(totalSeller55);
+
+        renderDailyCombinedSoldNames(empId);
+
+        var pendingBox = document.getElementById("cm_pending_list");
+        if (pendingBox) {
+          var allBundles = sortChronologicalBottom((state.hqStaffHistory || []).filter(function(h) {
+            return normEmpId(h.employee_id) === normEmpId(empId);
+          }), "created_at");
+
+          if (!allBundles.length) {
+            pendingBox.innerHTML = '<div class="hq-pending-empty-slot">Hakuna ripoti iliyotumwa.</div>';
+          } else {
+            pendingBox.innerHTML = allBundles.map(function(h) {
+              var slotLines = (Array.isArray(h.slots) ? h.slots : []).map(function(sl) {
+                return '<div>• <b>' + escapeHtml(sl.name || "Bidhaa") + '</b> ×' + Number(sl.qty || 1) + ' @ TZS ' + money(sl.price || 0) + (sl.imei ? (' (IMEI: ' + escapeHtml(sl.imei) + ')') : '') + '</div>';
+              }).join("");
+
+              return '<div class="pending-bundle-card">' +
+                '<div class="box-head">' +
+                  '<b>' + escapeHtml(staffNameById(h.employee_id)) + ' — Jumla: TZS ' + money(h.total_amount || 0) + '</b>' +
+                  '<span class="elec-pcs-badge">Nauli: TZS ' + money(h.nauli || 0) + '</span>' +
+                '</div>' +
+                '<div style="margin-top:4px;">' + slotLines + '</div>' +
+                '<div style="margin-top:4px; color:#475569; font-size:11px;">' + escapeHtml(h.swahili_datetime || "") + '</div>' +
+                '<div class="hq-profit-fill-box">' +
+                  '<input id="hq_prof_inp_' + escapeAttr(h.id) + '" type="number" step="any" min="0" placeholder="Weka faida / kamisheni (TZS)..." value="' + (Number(h.profit_total || 0) > 0 ? Number(h.profit_total || 0) : "") + '" />' +
+                  '<button type="button" class="b-green" data-act="hqApproveBundleProfit" data-hid="' + escapeAttr(h.id) + '">Thibitisha &amp; Tuma 55%</button>' +
+                '</div>' +
+                (h.approved ? ('<div style="margin-top:6px; font-weight:bold; color:#047857;">✓ Imethibitishwa — Muuzaji 55%: TZS ' + money(h.comm_55 || 0) + ' | Mmiliki 45%: TZS ' + money(h.owner_45 || 0) + '</div>') : '') +
+              '</div>';
+            }).join("");
+          }
+        }
+
+        var txList = sortChronologicalBottom(state.tx6555Incoming || [], "created_at");
+        var txFeedEl = document.getElementById("cm_6555_live_feed");
+        var txBadgeEl = document.getElementById("cm_6555_total_badge");
+        var txSum = txList.reduce(function(acc, t) { return acc + Number(t.amount || 0); }, 0);
+        if (txBadgeEl) txBadgeEl.textContent = txList.length ? ("Jumla: TZS " + money(txSum)) : "";
+        if (txFeedEl) {
+          txFeedEl.innerHTML = txList.length
+            ? txList.map(function(t) {
+                return '<div class="hq-6555-msg-card">' +
+                  '<b>' + escapeHtml(t.employee_name || staffNameById(t.employee_id)) + '</b> — <b>TZS ' + money(t.amount || 0) + '</b><br>' +
+                  '<span>' + escapeHtml(t.ref_note || "") + '</span><br>' +
+                  '<small style="color:#64748b;">' + escapeHtml(t.swahili_datetime || "") + '</small>' +
+                '</div>';
+              }).join("")
+            : '<div style="color:#64748b; font-size:12px;">Hakuna muamala wa 0655255830 uliotumwa bado.</div>';
+        }
+
+        var monthLbl = document.getElementById("cm_promo_month_label");
+        if (monthLbl) monthLbl.textContent = getCurrentSwahiliMonthName(new Date());
+        var tQtyInp = document.getElementById("cm_phone_target_qty");
+        var bAmtInp = document.getElementById("cm_phone_target_bonus");
+        if (tQtyInp && document.activeElement !== tQtyInp) tQtyInp.value = String(cycle.targetQty);
+        if (bAmtInp && document.activeElement !== bAmtInp) bAmtInp.value = String(promo.bonusAmount || 0);
+
+        var dtBadge = document.getElementById("cm_target_date_badge");
+        var wTarget = document.getElementById("cm_written_target_val");
+        var rTarget = document.getElementById("cm_reached_target_val");
+        var remTarget = document.getElementById("cm_remaining_target_val");
+        if (dtBadge) dtBadge.textContent = formatShortSwahiliDate(new Date());
+        if (wTarget) wTarget.textContent = String(cycle.targetQty);
+        if (rTarget) rTarget.textContent = String(cycle.reachedCount);
+        if (remTarget) remTarget.textContent = String(cycle.remainingToNextTarget);
+
+        var harvTotalEl = document.getElementById("cm_harvested_bonus_total");
+        var pendBonusEl = document.getElementById("cm_pending_bonus_total");
+        var harvListEl = document.getElementById("cm_harvested_bonus_list");
+        if (harvTotalEl) harvTotalEl.textContent = "TZS " + money(bData.harvestedTotal);
+        if (pendBonusEl) pendBonusEl.textContent = "TZS " + money(bData.pendingBonusTotal);
+        if (harvListEl) {
+          harvListEl.innerHTML = bData.harvestedList.length
+            ? bData.harvestedList.map(function(b) {
+                return '<div class="bonus-harvest-item">✓ <b>TZS ' + money(b.amount || 0) + '</b> — ' + escapeHtml(b.note || "Bonasi") + '</div>';
+              }).join("")
+            : "Hakuna bonasi iliyovunwa bado.";
+        }
+
+        var hqHistEl = document.getElementById("cm_hq_staff_history");
+        if (hqHistEl) {
+          hqHistEl.innerHTML = histRows.length
+            ? histRows.map(function(h) {
+                return '<div class="history-entry-card">' +
+                  '<b>' + escapeHtml(staffNameById(h.employee_id)) + '</b> — Mauzo: <b>TZS ' + money(h.total_amount || 0) + '</b> | Nauli: <b>TZS ' + money(h.nauli || 0) + '</b><br>' +
+                  'Faida: <b>TZS ' + money(h.profit_total || 0) + '</b> | Muuzaji 55%: <b style="color:#047857;">TZS ' + money(h.comm_55 || 0) + '</b> | Mmiliki 45%: <b style="color:#1e3a8a;">TZS ' + money(h.owner_45 || 0) + '</b><br>' +
+                  '<small style="color:#64748b;">' + escapeHtml(h.swahili_datetime || "") + '</small>' +
+                '</div>';
+              }).join("")
+            : "Hakuna historia.";
         }
       }
 
-      function openHistoriaInnerFolder() {
-        var modal = document.getElementById("hmFullScreenModal");
-        var content = document.getElementById("hmFullScreenContent");
-        if (!modal || !content) return;
+      function hqApproveBundleProfit(histId) {
+        var h = (state.hqStaffHistory || []).find(function(x) { return String(x.id) === String(histId); });
+        if (!h) return;
+        var inp = document.getElementById("hq_prof_inp_" + histId);
+        var profVal = inp ? (parseFloat(inp.value) || 0) : Number(h.profit_total || 0);
+        var seller55 = Math.round(profVal * 0.55);
+        var owner45 = Math.round(profVal * 0.45);
 
-        var rowsHtml = (state.sales || []).filter(function(s) { return !s.is_6555_tx; }).map(function(s) {
-          return '<tr>' +
-            '<td>' + escapeHtml(s.product_name || "Bidhaa") + '</td>' +
-            '<td>' + escapeHtml(staffNameById(s.employee_id)) + '</td>' +
-            '<td>' + Number(s.quantity || 1) + '</td>' +
-            '<td><b>TZS ' + money(s.total_amount || 0) + '</b></td>' +
-            '<td style="font-size:11px;">' + escapeHtml(s.swahili_datetime || "") + '</td>' +
-          '</tr>';
-        }).join("");
+        h.profit_total = profVal;
+        h.comm_55 = seller55;
+        h.owner_45 = owner45;
+        h.profit_entered = true;
+        h.approved = true;
+        h.updated_at = new Date().toISOString();
 
-        content.innerHTML =
-          '<div class="card" style="background:#ffffff; border:2px solid #1d4ed8;">' +
+        if (Array.isArray(h.sale_ids)) {
+          h.sale_ids.forEach(function(sid) { setSaleApproved(sid, true); });
+        }
+
+        persistStaffVault(h.employee_id);
+        saveLocalState("Kamisheni imethibitishwa na kutumwa.");
+        pushSyncSnapshotToSupabase("hq_approved_profit", { history_id: h.id, employee_id: h.employee_id, comm_55: seller55 });
+        syncAllViewsAuto(true);
+        msg("Kamisheni ya TZS " + money(seller55) + " imethibitishwa live!");
+      }
+
+      function renderSellerCommunicationConsole() {
+        var sel = document.getElementById("mw_seller_sel");
+        var box = document.getElementById("mw_seller_console");
+        if (!box) return;
+        var empId = (sel && sel.value) || state.activeStaffId || "emp-02";
+        state.activeStaffId = empId;
+
+        var st = calcStaffStats(empId);
+        var prods = st.empProds || [];
+        var rowsHtml = prods.length
+          ? prods.map(function(p) {
+              return '<tr>' +
+                '<td><b>' + escapeHtml(p.name) + '</b></td>' +
+                '<td>' + escapeHtml(p.sku || "-") + '</td>' +
+                '<td><b>' + Number(p.stock_qty || 0) + ' pcs</b></td>' +
+                '<td><b>TZS ' + money(p.sell_price || 0) + '</b></td>' +
+              '</tr>';
+            }).join("")
+          : '<tr><td colspan="4">Hajapangiwa stoku bado.</td></tr>';
+
+        box.innerHTML =
+          '<div class="card" style="background:#ffffff; border:2px solid #0f766e;">' +
             '<div class="box-head">' +
-              '<b style="font-size:15px; color:#1e3a8a;">Historia ya Mauzo &amp; Wateja</b>' +
-              '<button type="button" class="mini-btn" data-act="closeHistoriaInnerFolder">&times; Funga</button>' +
+              '<b style="color:#065f46;">' + escapeHtml(staffNameById(empId)) + '</b>' +
+              '<span class="elec-pcs-badge">Baki: ' + st.remStock + ' pcs</span>' +
+            '</div>' +
+            '<div class="grid4" style="margin-top:8px;">' +
+              '<div class="stat"><small>Stoku Aliyowekewa</small><b>' + st.initStock + '</b></div>' +
+              '<div class="stat"><small>Zilizouzwa</small><b>' + st.usedStock + '</b></div>' +
+              '<div class="stat"><small>Zilizobaki</small><b>' + st.remStock + '</b></div>' +
+              '<div class="stat comm-emp"><small>Kamisheni</small><b>TZS ' + money(st.empComm) + '</b></div>' +
             '</div>' +
             '<div style="overflow-x:auto; margin-top:10px;">' +
               '<table class="sm-item-table">' +
-                '<thead><tr><th>Bidhaa</th><th>Muuzaji</th><th>Idadi</th><th>Kiasi</th><th>Muda</th></tr></thead>' +
-                '<tbody>' + (rowsHtml || '<tr><td colspan="5">Hakuna rekodi bado.</td></tr>') + '</tbody>' +
+                '<thead><tr><th>Bidhaa / Simu</th><th>SKU / IMEI</th><th>Zilizobaki</th><th>Bei</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody>' +
               '</table>' +
             '</div>' +
           '</div>';
-        modal.classList.add("open");
-      }
-
-      function closeHistoriaInnerFolder() {
-        var modal = document.getElementById("hmFullScreenModal");
-        if (modal) modal.classList.remove("open");
       }
 
       function mwAssignAndSendStockToSelectedAgent() {
         var sel = document.getElementById("mw_seller_sel");
-        var empId = (sel && sel.value) ? sel.value : (state.activeStaffId || "emp-02");
+        var empId = (sel && sel.value) || state.activeStaffId || "emp-02";
+        var brId = (staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B;
         var cat = document.getElementById("mw_st_cat").value;
         var name = (document.getElementById("mw_st_name").value || "").trim();
         var sku = (document.getElementById("mw_st_sku").value || "").trim();
-        var qty = Math.max(1, parseInt(document.getElementById("mw_st_qty").value || "1", 10) || 1);
-        var sell = parseFloat(document.getElementById("mw_st_sell").value) || 0;
+        var qty = Math.max(1, parseFloat(document.getElementById("mw_st_qty").value || "1") || 1);
+        var sell = parseFloat(document.getElementById("mw_st_sell").value || "0") || 0;
 
         if (!name) {
           msg("Andika jina la bidhaa / simu kwanza.", true);
           return;
         }
-        var brId = (staffObj(empId) && staffObj(empId).branch_id) || state.activeBranchId || HQ_B;
-        var res = upsertProductStock({
-          name: name, sku: sku, barcod: sku, category: cat,
-          qty: qty, sell_price: sell, cost_price: sell,
-          branch_id: brId, assigned_emp_id: empId
+
+        upsertProductStock({
+          name: name,
+          sku: sku || name,
+          barcod: sku || name,
+          category: cat,
+          qty: qty,
+          sell_price: sell,
+          cost_price: 0,
+          branch_id: brId,
+          assigned_emp_id: empId
         });
+
         state.activeStaffId = empId;
+        if (portalConfig) portalConfig.empId = empId;
         document.getElementById("mw_st_name").value = "";
         document.getElementById("mw_st_sku").value = "";
         document.getElementById("mw_st_qty").value = "";
         document.getElementById("mw_st_sell").value = "";
+
         persistStaffVault(empId);
-        saveLocalState("Stoku imetumwa kwa wakala.");
-        pushSyncSnapshotToSupabase("mw_stock_assigned", { employee_id: empId, prod_id: res.prod.id });
+        saveLocalState("Stoku ya wakala imetumwa live.");
+        pushSyncSnapshotToSupabase("mw_stock_assigned", { employee_id: empId, name: name, qty: qty });
         syncAllViewsAuto(true);
-        msg(res.prod.name + " ×" + qty + " imetumwa kwa " + staffNameById(empId) + "!");
+        msg("Stoku ya " + name + " (" + qty + " pcs) imetumwa kwa " + staffNameById(empId) + " live!");
       }
-
-      function renderSellerCommunicationConsole() {
-        var sel = document.getElementById("mw_seller_sel");
-        var empId = (sel && sel.value) ? sel.value : (state.activeStaffId || "emp-02");
-        state.activeStaffId = empId;
-
-        var con = document.getElementById("mw_seller_console");
-        if (!con) return;
-
-        var st = calcStaffStats(empId);
-        var itemsHtml = st.empProds.length
-          ? st.empProds.map(function(p) {
-              return '<div style="padding:5px 0; border-bottom:1px dashed #cbd5e1;">• <b>' + escapeHtml(p.name) + '</b> — Baki: <b>' + Number(p.stock_qty || 0) + ' pcs</b> | Bei: <b>TZS ' + money(p.sell_price || 0) + '</b></div>';
-            }).join("")
-          : '<div style="color:#64748b;">Hakuna stoku aliyopangiwa wakala huyu bado.</div>';
-
-        con.innerHTML =
-          '<div class="card" style="background:#ffffff; border:2px solid #0f766e; margin-top:8px;">' +
-            '<div class="box-head"><b>' + escapeHtml(staffNameById(empId)) + '</b><span class="elec-pcs-badge">Baki: ' + st.remStock + ' pcs</span></div>' +
-            '<div style="margin-top:8px; font-size:12px;">' + itemsHtml + '</div>' +
-          '</div>';
-      }
-
-      function renderAll() {
-        fillSelects();
-        renderHqAgentsList();
-        renderStockMadukaRebuilt();
-        loadProds();
-        renderCommission();
-        renderMaduka();
-        renderSellerCommunicationConsole();
-      }
-
-      document.addEventListener("input", function(ev) {
-        var t = ev.target;
-        if (!t) return;
-        if (t.id === "pt_tx_raw_input") {
-          handleBlankTxBoxTyping(t.value);
-        } else if (t.id === "pt_nauli_input") {
-          var empId = resolveCurrentAgentId();
-          if (!state.draftsByStaff) state.draftsByStaff = {};
-          state.draftsByStaff[empId] = Object.assign({}, state.draftsByStaff[empId] || {}, { nauli: t.value });
-          updateNauliMissingRedStyle(empId, false);
-          flushTargetAndStatBoxesNow(empId);
-          persistStaffVault(empId);
-          saveLocalState("Nauli imesasishwa.");
-        } else if (t.id === "sm_scroll_product_type_inp") {
-          renderStockMadukaRebuilt();
-        }
-      });
-
-      document.addEventListener("change", function(ev) {
-        var t = ev.target;
-        if (!t) return;
-        if (t.id === "cm_emp_sel") {
-          state.activeStaffId = t.value;
-          renderCommission();
-        } else if (t.id === "mw_seller_sel") {
-          state.activeStaffId = t.value;
-          renderSellerCommunicationConsole();
-        } else if (t.id === "st_store_kind_sel") {
-          populateStockPageSelectors();
-          renderStockPageHqBigBoxAnd50Boxes();
-          loadProds();
-        } else if (t.id === "st_target_entity_sel") {
-          var kindSel = document.getElementById("st_store_kind_sel");
-          if (kindSel && kindSel.value === "wakala") {
-            state.activeStaffId = t.value;
-            var hEmp = document.getElementById("st_emp_tag");
-            if (hEmp) hEmp.value = t.value;
-          } else {
-            state.activeBranchId = t.value;
-          }
-          renderStockPageHqBigBoxAnd50Boxes();
-          loadProds();
-        } else if (t.id === "md_switch_br_sel") {
-          state.activeBranchId = t.value;
-          renderMaduka();
-        } else if (t.id === "sh_top_choose_item_sel") {
-          shSelectedTopItemId = t.value;
-          renderShopScanPortal();
-        } else if (t.id === "sh_left_code_inp") {
-          shLeftPicked = findShopProductByCodeOrName(t.value);
-          renderShopPickedDetails("left");
-        } else if (t.id === "sh_right_code_inp") {
-          shRightPicked = findShopProductByCodeOrName(t.value);
-          renderShopPickedDetails("right");
-        }
-      });
 
       document.addEventListener("click", function(ev) {
-        var navBtn = ev.target.closest("[data-pg]");
-        if (navBtn) {
-          go(navBtn.getAttribute("data-pg"));
+        var target = ev.target && ev.target.closest ? ev.target.closest("[data-act], [data-pg]") : null;
+        if (!target) return;
+
+        var pg = target.getAttribute("data-pg");
+        if (pg) {
+          ev.preventDefault();
+          go(pg);
           return;
         }
-        var actEl = ev.target.closest("[data-act]");
-        if (!actEl) return;
-        var act = actEl.getAttribute("data-act");
+
+        var act = target.getAttribute("data-act");
+        if (!act) return;
+        ev.preventDefault();
 
         if (act === "toggleForgetPasswordPanel") toggleForgetPasswordPanel();
         else if (act === "submitForgetPasswordReset") submitForgetPasswordReset();
         else if (act === "submitPhoneAuthLogin") submitPhoneAuthLogin();
         else if (act === "logoutPhoneSession") logoutPhoneSession();
-        else if (act === "scrollPortalToPage") scrollPortalToPage(actEl.getAttribute("data-pidx") || "0");
+        else if (act === "scrollPortalToPage") scrollPortalToPage(target.getAttribute("data-pidx") || "0");
         else if (act === "claimPhoneTargetBonus") claimPhoneTargetBonus();
         else if (act === "startPhoneBoxScan") startPhoneBoxScan();
         else if (act === "resetPhoneBoxToIdle") resetPhoneBoxToIdle();
@@ -5640,9 +5615,10 @@
         else if (act === "goAccBoxConfirmStep") goAccBoxConfirmStep();
         else if (act === "ptSendReportToHQ") ptSendReportToHQ();
         else if (act === "ptVerifyAndSendWhiteTxToHQ") ptVerifyAndSendWhiteTxToHQ();
+        else if (act === "stopScan") stopScan();
         else if (act === "addBr") addBr();
         else if (act === "addStaffAgent") addStaffAgent();
-        else if (act === "openAgentPortalLink") { ev.preventDefault(); openAgentPortalLink(); }
+        else if (act === "openAgentPortalLink") openAgentPortalLink();
         else if (act === "hqCopyPortalLink") hqCopyPortalLink();
         else if (act === "scrollSmRightStock") scrollSmRightStock();
         else if (act === "scrollSmLeftInput") scrollSmLeftInput();
@@ -5654,34 +5630,98 @@
         else if (act === "sendStockDirectlyToBranch") sendStockDirectlyToBranch();
         else if (act === "saveProd") saveProd();
         else if (act === "loadProds") loadProds();
-        else if (act === "delProd") delProd(actEl.getAttribute("data-id"));
-        else if (act === "stopScan") stopScan();
         else if (act === "savePhoneTargetPromo") savePhoneTargetPromo();
-        else if (act === "hqConfirmReportProfit") hqConfirmReportProfit(actEl.getAttribute("data-hid"));
+        else if (act === "hqApproveBundleProfit") hqApproveBundleProfit(target.getAttribute("data-hid") || "");
         else if (act === "deleteActiveBranch") deleteActiveBranch();
-        else if (act === "toggleBranchSectionAccordion") toggleBranchSectionAccordion(actEl.getAttribute("data-sec"));
+        else if (act === "toggleBranchSectionAccordion") toggleBranchSectionAccordion(target.getAttribute("data-sec") || "mauzo_wateja");
         else if (act === "openHistoriaInnerFolder") openHistoriaInnerFolder();
         else if (act === "closeHistoriaInnerFolder") closeHistoriaInnerFolder();
         else if (act === "mwAssignAndSendStockToSelectedAgent") mwAssignAndSendStockToSelectedAgent();
         else if (act === "shStartLeftScan") shStartLeftScan();
-        else if (act === "shSellLeftItem") sellShopItemBySide("left");
+        else if (act === "shSellLeftItem") shSellLeftItem();
         else if (act === "shStartRightScan") shStartRightScan();
-        else if (act === "shSellRightItem") sellShopItemBySide("right");
+        else if (act === "shSellRightItem") shSellRightItem();
+      });
+
+      document.addEventListener("input", function(ev) {
+        var t = ev.target;
+        if (!t) return;
+        if (t.id === "pt_tx_raw_input") {
+          handleBlankTxBoxTyping(t.value);
+        } else if (t.id === "pt_nauli_input") {
+          updateNauliMissingRedStyle(resolveCurrentAgentId(), false);
+          savePortalDraftInputs(resolveCurrentAgentId());
+        } else if (t.id === "sm_scroll_product_type_inp") {
+          renderStockMadukaRebuilt();
+        }
+      });
+
+      document.addEventListener("change", function(ev) {
+        var t = ev.target;
+        if (!t) return;
+        if (t.id === "st_store_kind_sel") {
+          populateStockPageSelectors();
+          renderStockPageHqBigBoxAnd50Boxes();
+          loadProds();
+        } else if (t.id === "st_target_entity_sel") {
+          var kindSel = document.getElementById("st_store_kind_sel");
+          if (!kindSel || kindSel.value === "wakala") {
+            state.activeStaffId = t.value;
+            var hEmp = document.getElementById("st_emp_tag");
+            if (hEmp) hEmp.value = t.value;
+          } else {
+            state.activeBranchId = t.value;
+          }
+          renderStockPageHqBigBoxAnd50Boxes();
+          loadProds();
+        } else if (t.id === "cm_emp_sel") {
+          state.activeStaffId = t.value;
+          renderCommission();
+          scrollBottomHistoryContainers();
+        } else if (t.id === "mw_seller_sel") {
+          state.activeStaffId = t.value;
+          renderSellerCommunicationConsole();
+        } else if (t.id === "md_switch_br_sel") {
+          state.activeBranchId = t.value;
+          renderMaduka();
+        } else if (t.id === "sh_top_choose_item_sel") {
+          shSelectedTopItemId = t.value;
+          renderShopScanPortal();
+        } else if (t.id === "sh_left_code_inp") {
+          shLeftPicked = findShopProductByQuery(t.value);
+          var lDet = document.getElementById("sh_left_item_details");
+          if (lDet && shLeftPicked) {
+            lDet.innerHTML = '<b>' + escapeHtml(shLeftPicked.name) + '</b><br>Zilizobaki: <b>' + Number(shLeftPicked.stock_qty || 0) + ' pcs</b><br>Bei: <b style="color:#15803d;">TZS ' + money(shLeftPicked.sell_price || 0) + '</b>';
+          }
+        } else if (t.id === "sh_right_code_inp") {
+          shRightPicked = findShopProductByQuery(t.value);
+          var rDet = document.getElementById("sh_right_item_details");
+          if (rDet && shRightPicked) {
+            rDet.innerHTML = '<b>' + escapeHtml(shRightPicked.name) + '</b><br>Zilizobaki: <b>' + Number(shRightPicked.stock_qty || 0) + ' pcs</b><br>Bei: <b style="color:#15803d;">TZS ' + money(shRightPicked.sell_price || 0) + '</b>';
+          }
+        }
+      });
+
+      document.addEventListener("keydown", function(ev) {
+        if (ev.key !== "Enter") return;
+        var t = ev.target;
+        if (!t) return;
+        if (t.id === "auth_phone_inp" || t.id === "auth_pass_inp") {
+          ev.preventDefault();
+          submitPhoneAuthLogin();
+        }
       });
 
       loadLocalState();
-      updatePortalSwahiliClock();
       syncHqBottomLinkInput();
-      setInterval(updatePortalSwahiliClock, 1000);
-
       var savedSess = getSavedPhoneSession();
       if (savedSess) {
         applyPhoneSessionView(savedSess);
       } else {
         logoutPhoneSession();
       }
-
       initSupabaseRealtimeBridge();
+      setInterval(updatePortalSwahiliClock, 1000);
     })();
   </script>
 </body>
