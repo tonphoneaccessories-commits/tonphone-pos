@@ -7196,111 +7196,217 @@
         }
       }
 
-      /* PICKER YA MAJINA (CHOOSE DROPDOWN) */
-      function openChoosePicker(inputId, pickerId, items, onPickCb) {
+            /* PICKER YA MAJINA (CHOOSE DROPDOWN) - BILA VIZUIZI & LIVE SYNC */
+      function openChoosePicker(inputId, pickerId, items, onPickCb, showAll) {
         var inp = document.getElementById(inputId);
         var box = document.getElementById(pickerId);
         if (!inp || !box) return;
-        var q = String(inp.value || "").trim().toLowerCase();
-        var filtered = (items || []).filter(function(it) {
-          return !q || String(it.label || "").toLowerCase().indexOf(q) !== -1;
+
+        // Funga picker nyingine zote zilizo wazi ili zisigongane
+        document.querySelectorAll(".inline-name-picker-box.open").forEach(function(other) {
+          if (other !== box) other.classList.remove("open");
         });
+
+        var q = showAll ? "" : String(inp.value || "").trim().toLowerCase();
+        var filtered = (items || []).filter(function(it) {
+          if (!q) return true;
+          var lbl = String(it.label || "").toLowerCase();
+          var sub = String(it.sub || "").toLowerCase();
+          return lbl.indexOf(q) !== -1 || sub.indexOf(q) !== -1;
+        });
+
         if (!filtered.length) {
-          box.classList.remove("open");
+          box.innerHTML = "<div class='inline-name-picker-item' style='color:#64748b; justify-content:center;'>Hakuna jina lililopatikana</div>";
+          box.classList.add("open");
           return;
         }
+
+        var currentVal = String(inp.value || "").trim().toLowerCase();
         box.innerHTML = filtered.map(function(it, i) {
-          return "<div class='inline-name-picker-item' data-pick-idx='" + i + "'><span><b>" + escapeHtml(it.label) + "</b></span><small style='color:#64748b;'>" + escapeHtml(it.sub || "") + "</small></div>";
+          var isActive = currentVal && String(it.label || "").trim().toLowerCase() === currentVal;
+          return "<div class='inline-name-picker-item" + (isActive ? " active-pick" : "") + "' data-pick-idx='" + i + "'>" +
+                   "<span><b>" + escapeHtml(it.label) + "</b></span>" +
+                   "<small style='color:#64748b;'>" + escapeHtml(it.sub || "") + "</small>" +
+                 "</div>";
         }).join("");
         box.classList.add("open");
+
         var rows = box.querySelectorAll(".inline-name-picker-item");
         rows.forEach(function(r, idx) {
-          r.addEventListener("click", function() {
+          var pickFn = function(ev) {
+            if (ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+            }
             var chosen = filtered[idx];
+            if (!chosen) return;
             inp.value = chosen.label;
             box.classList.remove("open");
             if (typeof onPickCb === "function") onPickCb(chosen);
-          });
+          };
+          r.addEventListener("mousedown", pickFn);
+          r.addEventListener("touchstart", pickFn, { passive: false });
+          r.addEventListener("click", pickFn);
         });
       }
 
       function bindChooseDropdowns() {
         var phoneNamesCatalog = function() {
           var names = {};
-          (state.customPhoneCatalog || []).forEach(function(n) { names[n] = { label: n, sub: "Simu", price: 0 }; });
+          (state.customPhoneCatalog || []).forEach(function(n) {
+            if (n) names[n] = { label: n, sub: "Simu", price: 0 };
+          });
           (state.stock || []).filter(function(st) { return st && st.kind === "phone"; }).forEach(function(st) {
-            names[st.name] = { label: st.name, sub: "Stoku: " + st.qty_rem + " pc", price: st.sell_price || 0 };
+            if (st.name) names[st.name] = { label: st.name, sub: "Stoku: " + Number(st.qty_rem || 0) + " pc", price: st.sell_price || 0 };
+          });
+          return Object.keys(names).map(function(k) { return names[k]; });
+        };
+
+        var allStockNamesCatalog = function() {
+          var names = {};
+          (state.customPhoneCatalog || []).forEach(function(n) {
+            if (n) names[n] = { label: n, sub: "Simu", price: 0 };
+          });
+          (state.stock || []).forEach(function(st) {
+            if (st && st.name) {
+              names[st.name] = { label: st.name, sub: (st.kind === "phone" ? "Simu" : "Accessory") + " • " + Number(st.qty_rem || 0) + " pc", price: st.sell_price || 0 };
+            }
           });
           return Object.keys(names).map(function(k) { return names[k]; });
         };
 
         var shopItems = function() {
-          return (state.branches || []).filter(function(b) { return b.type !== "hq"; }).map(function(b) {
-            return { id: b.id, label: b.name, sub: b.region || "" };
+          return (state.branches || []).filter(function(b) { return b && b.type !== "hq"; }).map(function(b) {
+            return { id: b.id, role: "shop", label: b.name, sub: b.region || b.phone || "" };
           });
         };
 
         var agentItems = function() {
           return (state.staff || []).map(function(s) {
-            return { id: s.id, label: s.name, sub: s.phone || "" };
+            return { id: s.id, role: "staff", label: s.name, sub: s.phone || "" };
           });
         };
 
         var supplierItems = function() {
           return (state.suppliers || []).map(function(sp) {
             var adm = (state.admins || []).find(function(a) { return String(a.id) === String(sp.admin_id); });
-            return { id: sp.id, label: sp.name, sub: sp.phone || "", phone: sp.phone || "", adminName: adm ? adm.name : "" };
+            return { id: sp.id, role: "supplier", label: sp.name, sub: sp.phone || "", phone: sp.phone || "", adminName: adm ? adm.name : "" };
           });
         };
 
         var adminItems = function() {
           return (state.admins || []).map(function(a) {
-            return { id: a.id, label: a.name, sub: a.region || "" };
+            return { id: a.id, role: "admin", label: a.name, sub: a.region || a.phone || "" };
           });
+        };
+
+        var allEntitiesItems = function() {
+          return []
+            .concat(shopItems())
+            .concat(agentItems())
+            .concat(supplierItems())
+            .concat(adminItems());
+        };
+
+        var byRoleItems = function(roleSelId) {
+          var sel = document.getElementById(roleSelId);
+          var r = sel ? sel.value : "all";
+          if (r === "shop") return shopItems();
+          if (r === "staff") return agentItems();
+          if (r === "supplier") return supplierItems();
+          if (r === "admin") return adminItems();
+          return allEntitiesItems();
         };
 
         var bindPair = function(inpId, pickId, getItemsFn, onSelect) {
           var el = document.getElementById(inpId);
           if (!el) return;
-          var trigger = function() { openChoosePicker(inpId, pickId, getItemsFn(), onSelect); };
-          el.addEventListener("focus", trigger);
-          el.addEventListener("click", trigger);
-          el.addEventListener("input", trigger);
+          el.addEventListener("focus", function() { openChoosePicker(inpId, pickId, getItemsFn(), onSelect, true); });
+          el.addEventListener("click", function() { openChoosePicker(inpId, pickId, getItemsFn(), onSelect, true); });
+          el.addEventListener("input", function() { openChoosePicker(inpId, pickId, getItemsFn(), onSelect, false); });
         };
 
+        /* HQ & USAJILI */
         bindPair("hq_ag_br_search", "hq_ag_br_picker_list", shopItems);
         bindPair("hq_ag_admin_search", "hq_ag_admin_picker_list", adminItems);
+        bindPair("hq_pick_admin_comm_search", "hq_pick_admin_comm_picker_list", adminItems, function() { renderAll(); });
+        bindPair("hq_cmd_selector_search", "hq_cmd_selector_picker_list", function() {
+          return [
+            { label: "Command 1: Ulinzi wa Amri Zote", sub: "Imelindwa" },
+            { label: "Command 2: Vibox 300 Ukurasa 2", sub: "Imelindwa" },
+            { label: "Command 3: Reset ya Saa 6:00 Usiku", sub: "Imelindwa" },
+            { label: "Command 4: Scan Barcode & IMEI Live", sub: "Imelindwa" },
+            { label: "Command 5: Live Sync Bila Vizuizi", sub: "Imelindwa" }
+          ];
+        });
+
+        /* STOK YA DUKA & WAKALA (HQ) */
         bindPair("sm_target_shop_search", "sm_target_shop_picker_list", shopItems);
         bindPair("sm_phone_model", "sm_phone_model_picker", phoneNamesCatalog);
+        bindPair("sm_acc_type", "sm_acc_type_picker", allStockNamesCatalog);
+        bindPair("sm_scroll_product_type_inp", "sm_scroll_product_picker_list", allStockNamesCatalog, function() { renderAll(); });
+        bindPair("sm_p3_shop_search", "sm_p3_shop_picker", shopItems, function() { renderAll(); });
+
         bindPair("st_target_entity_search", "st_target_entity_picker_list", agentItems);
         bindPair("st_name", "st_name_picker", phoneNamesCatalog);
+        bindPair("st_acc_name_inp", "st_acc_name_picker", allStockNamesCatalog);
+        bindPair("st_filter_product_inp", "st_filter_product_picker_list", allStockNamesCatalog, function() { renderAll(); });
+        bindPair("st_p3_agent_search", "st_p3_agent_picker", agentItems, function() { renderAll(); });
         bindPair("st_elec_cat", "st_elec_cat_picker", function() {
           return ELEC_CATEGORIES_LIST.map(function(c) { return { label: c, sub: "" }; });
         });
+
+        /* CAMISHEN & DUKA (HQ) */
         bindPair("cm_emp_search", "cm_emp_picker_list", agentItems, function() { renderAll(); });
+        bindPair("md_universal_entity_search", "md_universal_entity_picker_list", function() { return byRoleItems("md_universal_role_filter_sel"); }, function() { renderAll(); });
+        bindPair("md_choose_agent_p1_search", "md_choose_agent_p1_picker", agentItems, function() { renderAll(); });
+        bindPair("md_choose_shop_p1_search", "md_choose_shop_p1_picker", shopItems, function() { renderAll(); });
+        bindPair("md_choose_supplier_p1_search", "md_choose_supplier_p1_picker", supplierItems, function() { renderAll(); });
+        bindPair("md_choose_admin_p1_search", "md_choose_admin_p1_picker", adminItems, function() { renderAll(); });
+        bindPair("md_choose_admin_search", "md_choose_admin_picker_list", adminItems, function() { renderAll(); });
+        bindPair("md_bonus_recipient_search", "md_bonus_recipient_picker_list", function() { return byRoleItems("md_bonus_recipient_role_sel"); });
+        bindPair("md_bonus_target_product_search", "md_bonus_target_product_picker_list", allStockNamesCatalog);
+        bindPair("md_bonus_target_product2_search", "md_bonus_target_product2_picker_list", allStockNamesCatalog);
+        bindPair("md_p2_bonus_audit_name_search", "md_p2_bonus_audit_name_picker", function() { return byRoleItems("md_p2_bonus_audit_role_sel"); }, function() { renderAll(); });
+
+        /* ODA (HQ & ADMIN) */
         bindPair("hq_so_soldto_inp", "hq_so_supplier_picker_list", supplierItems, function(chosen) {
           var phEl = document.getElementById("hq_so_phone_inp");
           var adEl = document.getElementById("hq_so_admin_inp");
           if (phEl) phEl.value = chosen.phone || "";
           if (adEl) adEl.value = chosen.adminName || "";
         });
+        bindPair("oda_p2_supplier_search", "oda_p2_supplier_picker_list", supplierItems, function() { renderAll(); });
         bindPair("adm_so_soldto_inp", "adm_so_supplier_picker_list", supplierItems, function(chosen) {
           var phEl = document.getElementById("adm_so_phone_inp");
           if (phEl) phEl.value = chosen.phone || "";
         });
+
+        /* ADMIN PORTAL */
+        bindPair("adm_p1_choose_agent_search", "adm_p1_choose_agent_picker", allEntitiesItems, function() { renderAll(); });
+        bindPair("adm_p1_stock_person_search", "adm_p1_stock_person_picker", function() { return byRoleItems("adm_p1_stock_group_sel"); }, function() { renderAll(); });
+        bindPair("adm_p2_entity_search", "adm_p2_entity_picker", function() { return byRoleItems("adm_p2_entity_group_sel"); }, function() { renderAll(); });
+        bindPair("adm_p4_supplier_search", "adm_p4_supplier_picker", supplierItems, function() { renderAll(); });
+
+        /* DUKA, WAKALA & MSAMBAZAJI PORTALS */
         bindPair("sh_left_name_inp", "sh_left_name_picker", phoneNamesCatalog, function(chosen) {
           var pEl = document.getElementById("sh_left_price_inp");
           if (pEl && chosen.price) pEl.value = chosen.price;
         });
+        bindPair("sh_top_choose_item_search", "sh_top_choose_item_picker", allStockNamesCatalog, function() { renderAll(); });
+
         bindPair("pt_phone_name_inp", "pt_phone_name_picker", phoneNamesCatalog, function(chosen) {
           var pEl = document.getElementById("pt_phone_price_inp");
           if (pEl && chosen.price) pEl.value = chosen.price;
         });
+        bindPair("pt_type_filter_search", "pt_type_filter_picker_list", allStockNamesCatalog, function() { renderAll(); });
+
         bindPair("sup_phone_name_inp", "sup_phone_name_picker", phoneNamesCatalog, function(chosen) {
           var pEl = document.getElementById("sup_phone_price_inp");
           if (pEl && chosen.price) pEl.value = chosen.price;
         });
       }
+
 
       /* EVENT DELEGATION KWA VITUFE VYOTE */
       document.addEventListener("click", function(ev) {
