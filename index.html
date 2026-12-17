@@ -6463,6 +6463,15 @@ function updateSalesOrderLiveTotals(tbodyId, totalId, rowsArr) {
 function ensureSalesOrderHeaders(tbody) {
   var table = tbody && tbody.closest ? tbody.closest("table") : null;
   if (!table) return;
+  var wrap = table.closest ? table.closest(".scrollable-table-wrap") : null;
+  if (wrap) {
+    wrap.style.overflowX = "visible";
+    wrap.style.overflowY = "visible";
+    wrap.style.maxHeight = "none";
+  }
+  table.style.width = "100%";
+  table.style.tableLayout = "fixed";
+
   var thead = table.querySelector("thead");
   if (!thead) {
     thead = document.createElement("thead");
@@ -6470,17 +6479,34 @@ function ensureSalesOrderHeaders(tbody) {
   }
   thead.innerHTML =
     "<tr>" +
-      "<th style='width:42%;'>Description</th>" +
-      "<th style='width:16%;'>Qty</th>" +
-      "<th style='width:20%;'>Rate</th>" +
-      "<th style='width:22%;'>Amount</th>" +
+      "<th style='width:42%; font-size:11.5px; padding:6px 4px;'>Description</th>" +
+      "<th style='width:16%; font-size:11.5px; padding:6px 4px;'>Qty</th>" +
+      "<th style='width:20%; font-size:11.5px; padding:6px 4px;'>Rate</th>" +
+      "<th style='width:22%; font-size:11.5px; padding:6px 4px;'>Amount</th>" +
     "</tr>";
 }
 
 function renderSalesOrderTable(tbodyId, totalId, rowsArr, prefix) {
   var tbody = document.getElementById(tbodyId);
   var totEl = document.getElementById(totalId);
-  if (!tbody || !Array.isArray(rowsArr)) return;
+  if (!tbody) return;
+
+  // Ikiwa msimbo wa zamani ulipitisha (tbodyId, rowsArr, totalId, prefix), rekebisha moja kwa moja
+  if (!Array.isArray(rowsArr) && Array.isArray(totalId)) {
+    var tmpRows = totalId;
+    var tmpTotal = rowsArr;
+    rowsArr = tmpRows;
+    totalId = tmpTotal;
+  }
+  if (!Array.isArray(rowsArr)) {
+    rowsArr = (prefix === "adm" || String(tbodyId).indexOf("adm_") === 0) ? admSoRows : soRows;
+  }
+  if (typeof totalId !== "string" || !totalId) {
+    totalId = (prefix === "adm" || String(tbodyId).indexOf("adm_") === 0) ? "adm_so_grand_total" : "hq_so_grand_total";
+  }
+  if (!prefix) {
+    prefix = String(tbodyId).indexOf("adm_") === 0 ? "adm" : "hq";
+  }
 
   ensureSalesOrderHeaders(tbody);
 
@@ -6491,15 +6517,15 @@ function renderSalesOrderTable(tbodyId, totalId, rowsArr, prefix) {
 
   var grandTotal = 0;
   tbody.innerHTML = rowsArr.map(function(r, idx) {
-    var qtyVal = Number(r.qty || 1);
-    var rateVal = Number(r.rate || 0);
+    var qtyVal = Number(r && r.qty != null ? r.qty : 1);
+    var rateVal = Number(r && r.rate != null ? r.rate : 0);
     var amt = qtyVal * rateVal;
     grandTotal += amt;
     return "<tr>" +
-      "<td><input type='text' aria-label='Description' value='" + escapeAttr(r.desc || "") + "' placeholder='Description...' data-so-prefix='" + prefix + "' data-so-idx='" + idx + "' data-so-field='desc' /></td>" +
-      "<td><input type='number' aria-label='Qty' min='1' value='" + qtyVal + "' placeholder='Qty' data-so-prefix='" + prefix + "' data-so-idx='" + idx + "' data-so-field='qty' /></td>" +
-      "<td><input type='number' aria-label='Rate' min='0' value='" + rateVal + "' placeholder='Rate' data-so-prefix='" + prefix + "' data-so-idx='" + idx + "' data-so-field='rate' /></td>" +
-      "<td class='so-row-amt-cell' aria-label='Amount' style='font-weight:bold; text-align:right;'>" + money(amt) + "</td>" +
+      "<td style='padding:5px 3px;'><input type='text' aria-label='Description' style='width:100%; min-width:0; padding:6px 5px; font-size:12px;' value='" + escapeAttr((r && r.desc) || "") + "' placeholder='Description...' data-so-prefix='" + prefix + "' data-so-idx='" + idx + "' data-so-field='desc' /></td>" +
+      "<td style='padding:5px 3px;'><input type='number' aria-label='Qty' min='1' style='width:100%; min-width:0; padding:6px 4px; font-size:12px;' value='" + qtyVal + "' placeholder='Qty' data-so-prefix='" + prefix + "' data-so-idx='" + idx + "' data-so-field='qty' /></td>" +
+      "<td style='padding:5px 3px;'><input type='number' aria-label='Rate' min='0' style='width:100%; min-width:0; padding:6px 4px; font-size:12px;' value='" + rateVal + "' placeholder='Rate' data-so-prefix='" + prefix + "' data-so-idx='" + idx + "' data-so-field='rate' /></td>" +
+      "<td class='so-row-amt-cell' aria-label='Amount' style='padding:5px 4px; font-weight:bold; font-size:12px; text-align:right;'>" + money(amt) + "</td>" +
     "</tr>";
   }).join("");
 
@@ -6653,6 +6679,12 @@ function admPrintAndSaveSalesOrder() {
   renderAll();
   showEphemeralGuidance("Oda Na. " + orderNo + " imetumwa kwa msambazaji live!");
 }
+
+setTimeout(function() {
+  renderSalesOrderTable("hq_so_items_tbody", "hq_so_grand_total", soRows, "hq");
+  renderSalesOrderTable("adm_so_items_tbody", "adm_so_grand_total", admSoRows, "adm");
+}, 50);
+
       /* ADMIN ACTIONS */
       function toggleAdmGreenUnlockForm() {
         var d = document.getElementById("adm_green_unlock_drawer");
