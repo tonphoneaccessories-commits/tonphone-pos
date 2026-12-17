@@ -4945,9 +4945,17 @@
 
       /* KUSOMANA LIVE BILA VIZUIZI VYOVYOTE NDANI YA MFUMO */
       var sbClient = null;
+      var pendingPushQueued = false;
+      var realtimeChannelRef = null;
+      var liveSyncPushTimer = null;
+      var MASTER_LIVE_DOC_ID = "ton_phone_accessories_master_live";
+
       try {
         if (window.supabase && typeof window.supabase.createClient === "function") {
-          sbClient = window.supabase.createClient(SB_URL, SB_KEY);
+          sbClient = window.supabase.createClient(SB_URL, SB_KEY, {
+            auth: { persistSession: false, autoRefreshToken: false },
+            realtime: { params: { eventsPerSecond: 10 } }
+          });
         }
       } catch (e) { sbClient = null; }
 
@@ -4963,30 +4971,54 @@
         }
       } catch (e) { liveBroadcast = null; }
 
+      function parseSyncTimeMs(item) {
+        if (!item || typeof item !== "object") return 0;
+        var raw = item.updated_at || item.approved_at || item.harvested_at || item.deleted_at || item.created_at || "";
+        var ms = Date.parse(String(raw));
+        return isNaN(ms) ? 0 : ms;
+      }
+
       function mergeCollectionsById(localArr, remoteArr) {
         var map = {};
+        var noIdSeen = {};
+        var noIdItems = [];
+
         (remoteArr || []).forEach(function(item) {
-          if (item && item.id) map[String(item.id)] = item;
+          if (!item || typeof item !== "object") return;
+          if (item.id) {
+            map[String(item.id)] = item;
+          } else {
+            var rKey = JSON.stringify(item);
+            if (!noIdSeen[rKey]) { noIdSeen[rKey] = true; noIdItems.push(item); }
+          }
         });
+
         (localArr || []).forEach(function(item) {
-          if (item && item.id) {
+          if (!item || typeof item !== "object") return;
+          if (item.id) {
             var key = String(item.id);
             if (!map[key]) {
               map[key] = item;
             } else {
-              var rTs = String(map[key].updated_at || map[key].created_at || "");
-              var lTs = String(item.updated_at || item.created_at || "");
-              if (lTs >= rTs) map[key] = item;
+              var rMs = parseSyncTimeMs(map[key]);
+              var lMs = parseSyncTimeMs(item);
+              if (lMs >= rMs) {
+                map[key] = Object.assign({}, map[key], item);
+              }
             }
+          } else {
+            var lKey = JSON.stringify(item);
+            if (!noIdSeen[lKey]) { noIdSeen[lKey] = true; noIdItems.push(item); }
           }
         });
+
         var merged = Object.keys(map).map(function(k) { return map[k]; });
-        var noIdItems = (remoteArr || []).concat(localArr || []).filter(function(it) { return it && !it.id; });
         return merged.concat(noIdItems);
       }
 
       function applyIncomingFullState(incoming, shouldSaveLocal) {
         if (!incoming || typeof incoming !== "object") return;
+        if (isPullingRemote) return;
         isPullingRemote = true;
         try {
           var arrayKeys = [
@@ -5002,10 +5034,16 @@
             }
           });
           if (incoming.outerPromo && typeof incoming.outerPromo === "object") {
-            if (incoming.outerPromo.imgUrl !== undefined) state.outerPromo = incoming.outerPromo;
+            if (incoming.outerPromo.imgUrl !== undefined) {
+              state.outerPromo = Object.assign({}, state.outerPromo || {}, incoming.outerPromo);
+            }
           }
           if (incoming.settings && typeof incoming.settings === "object") {
-            state.settings = Object.assign({}, state.settings, incoming.settings);
+            var localSettingsMs = Date.parse(String((state.settings && state.settings.lastUpdated) || "")) || 0;
+            var remoteSettingsMs = Date.parse(String(incoming.settings.lastUpdated || "")) || 0;
+            if (remoteSettingsMs >= localSettingsMs) {
+              state.settings = Object.assign({}, state.settings, incoming.settings);
+            }
           }
           syncAllNumbersToUnlimitedVault();
           if (shouldSaveLocal) {
@@ -5013,58 +5051,110 @@
           }
           renderAll();
           renderOuterHqPromoBanner();
+        } catch (e) {
+          /* Linda mfumo usisimame */
         } finally {
           isPullingRemote = false;
         }
       }
 
+      function executeSupabaseUpsertLive() {
+        if (!sbClient) {
+          isPushingRemote = false;
+          pendingPushQueued = false;
+          return;
+        }
+        isPushingRemote = true;
+        pendingPushQueued = false;
+        var nowIso = new Date().toISOString();
+        state.settings.lastUpdated = nowIso;
+
+        try {
+          sbClient
+            .from("pos_live_state")
+            .upsert({
+              id: MASTER_LIVE_DOC_ID,
+              payload: state,
+              updated_at: nowIso
+            }, { onConflict: "id" })
+            .then(function() {
+              isPushingRemote = false;
+              if (pendingPushQueued) {
+                executeSupabaseUpsertLive();
+              }
+            }, function() {
+              isPushingRemote = false;
+              if (pendingPushQueued) {
+                setTimeout(executeSupabaseUpsertLive, 1200);
+              }
+            });
+        } catch (e) {
+          isPushingRemote = false;
+        }
+      }
+
       function pushStateToCloudLive() {
-        if (isPullingRemote || isPushingRemote) return;
+        if (isPullingRemote) return;
         state.settings.lastUpdated = new Date().toISOString();
+
+        /* Sambaza papo hapo kwa tabs zingine kwenye kifaa kimoja */
         try {
           if (liveBroadcast) {
             liveBroadcast.postMessage({ sender: DEVICE_NODE_ID, payload: state });
           }
         } catch (e) {}
 
-        if (!sbClient) return;
-        isPushingRemote = true;
-        try {
-          sbClient.from("pos_live_state").upsert({
-            id: "ton_phone_accessories_master_live",
-            payload: state,
-            updated_at: new Date().toISOString()
-          }).then(function() {
-            isPushingRemote = false;
-          }, function() {
-            isPushingRemote = false;
-          });
-        } catch (e) {
-          isPushingRemote = false;
+        if (isPushingRemote) {
+          pendingPushQueued = true;
+          return;
         }
+
+        if (liveSyncPushTimer) clearTimeout(liveSyncPushTimer);
+        liveSyncPushTimer = setTimeout(function() {
+          executeSupabaseUpsertLive();
+        }, 180);
       }
 
       function pullStateFromCloudLive() {
         if (!sbClient || isPullingRemote) return;
         try {
-          sbClient.from("pos_live_state").select("payload").eq("id", "ton_phone_accessories_master_live").maybeSingle().then(function(res) {
-            if (res && res.data && res.data.payload) {
-              applyIncomingFullState(res.data.payload, true);
-            }
-          }, function() {});
+          sbClient
+            .from("pos_live_state")
+            .select("payload, updated_at")
+            .eq("id", MASTER_LIVE_DOC_ID)
+            .maybeSingle()
+            .then(function(res) {
+              if (res && res.data && res.data.payload) {
+                applyIncomingFullState(res.data.payload, true);
+              }
+            }, function() {});
         } catch (e) {}
       }
 
       function setupSupabaseRealtimeChannel() {
         if (!sbClient || typeof sbClient.channel !== "function") return;
         try {
-          sbClient.channel("ton-pos-unrestricted-live")
-            .on("postgres_changes", { event: "*", schema: "public", table: "pos_live_state" }, function(payload) {
-              if (payload && payload.new && payload.new.payload) {
-                applyIncomingFullState(payload.new.payload, true);
+          if (realtimeChannelRef && typeof sbClient.removeChannel === "function") {
+            sbClient.removeChannel(realtimeChannelRef);
+          }
+          realtimeChannelRef = sbClient
+            .channel("ton-pos-unrestricted-live-" + DEVICE_NODE_ID)
+            .on(
+              "postgres_changes",
+              { event: "*", schema: "public", table: "pos_live_state" },
+              function(payload) {
+                if (payload && payload.new && payload.new.payload) {
+                  applyIncomingFullState(payload.new.payload, true);
+                }
               }
-            })
-            .subscribe();
+            )
+            .subscribe(function(status) {
+              if (status === "SUBSCRIBED") {
+                pullStateFromCloudLive();
+              } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+                setTimeout(setupSupabaseRealtimeChannel, 4000);
+              }
+            });
         } catch (e) {}
       }
 
@@ -5095,6 +5185,7 @@
         pushStateToCloudLive();
       }
 
+      /* Kusomana mara moja tab ikifunguka, mtandao ukirudi, au kifaa kikihifadhi */
       window.addEventListener("storage", function(ev) {
         if (ev && ev.key === STORE_KEY && ev.newValue) {
           try {
@@ -5103,6 +5194,21 @@
           } catch (e) {}
         }
       });
+      window.addEventListener("online", function() {
+        pullStateFromCloudLive();
+        if (pendingPushQueued) executeSupabaseUpsertLive();
+        setupSupabaseRealtimeChannel();
+      });
+      window.addEventListener("focus", function() {
+        pullStateFromCloudLive();
+      });
+      document.addEventListener("visibilitychange", function() {
+        if (document.visibilityState === "visible") {
+          pullStateFromCloudLive();
+        }
+      });
+
+      
 
       /* KUINGIA (LOGIN) & PASSWORD SETUP */
       function showAuthError(msg) {
