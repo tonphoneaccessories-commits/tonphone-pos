@@ -2648,6 +2648,210 @@
   </div>
 </div>
 
+<script>
+  (function () {
+    var cfg = window.tonAgentPortalConfig || {};
+    var params = new URLSearchParams(window.location.search || "");
+    var agentId = (
+      params.get("agent_id") ||
+      params.get("agent") ||
+      cfg.AGENT_ID ||
+      localStorage.getItem("ton_active_agent_id") ||
+      ""
+    ).trim();
+
+    var SB_URL = cfg.SB_URL || "https://wsmlqijofwmpojdujsyy.supabase.co";
+    var SB_KEY = cfg.SB_KEY || "sb_publishable_z4es7uxHUzaI7EHM6112hg_eTCUrRKq";
+    var LIVE_ROW_ID = cfg.LIVE_ROW_ID || (agentId ? "ton_agent_portal_live_" + agentId : "ton_agent_portal_live");
+    var SYNC_CHANNEL = cfg.SYNC_CHANNEL || "ton_agent_live_sync_v1";
+    var BONUS_LOCK = cfg.BONUS_LOCK !== false;
+    var MONTHS = ["Januari", "Februari", "Machi", "Aprili", "Mei", "Juni", "Julai", "Agosti", "Septemba", "Oktoba", "Novemba", "Desemba"];
+
+    var currentTarget = {
+      types: "Simu, Accessories",
+      qty: 5,
+      reached: 0,
+      bonus: 50000,
+      harvested: false,
+      month: MONTHS[new Date().getMonth()]
+    };
+
+    function money(n) {
+      var v = Number(n || 0);
+      return (isNaN(v) ? 0 : v).toLocaleString("en-US");
+    }
+
+    function harvestKey() {
+      return "ton_bonus_harvested_" + LIVE_ROW_ID + "_" + (currentTarget.month || "");
+    }
+
+    function extractTarget(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      var root = raw.payload && typeof raw.payload === "object" ? raw.payload : raw;
+      var t = root.target || (root.state && root.state.target) || root;
+      if (!t || typeof t !== "object") return null;
+
+      var typesVal = t.types || t.categories || t.kind || t.item_type || root.target_types || currentTarget.types;
+      var typesText = Array.isArray(typesVal) ? typesVal.join(", ") : String(typesVal || "Simu, Accessories");
+
+      var qty = Math.max(1, Number(
+        t.qty != null ? t.qty :
+        t.target_qty != null ? t.target_qty :
+        root.target_qty != null ? root.target_qty : currentTarget.qty
+      ));
+
+      var reached = Math.max(0, Number(
+        t.reached != null ? t.reached :
+        t.reached_qty != null ? t.reached_qty :
+        root.sold_qty != null ? root.sold_qty : currentTarget.reached
+      ));
+
+      var bonus = Math.max(0, Number(
+        t.bonus != null ? t.bonus :
+        t.bonus_amt != null ? t.bonus_amt :
+        root.bonus != null ? root.bonus : currentTarget.bonus
+      ));
+
+      var harvested = Boolean(t.harvested || root.bonus_harvested || localStorage.getItem(harvestKey()) === "1");
+      var month = String(t.month || root.month || MONTHS[new Date().getMonth()]);
+
+      return { types: typesText, qty: qty, reached: reached, bonus: bonus, harvested: harvested, month: month };
+    }
+
+    function renderBonusCard() {
+      var t = currentTarget;
+      var rem = Math.max(0, Number(t.qty || 0) - Number(t.reached || 0));
+      var unlocked = Number(t.reached || 0) >= Number(t.qty || 0);
+
+      var elMonth = document.getElementById("ag_tb_month_name");
+      var elTypes = document.getElementById("ag_tb_item_name");
+      var elTarget = document.getElementById("ag_tb_target_qty");
+      var elReached = document.getElementById("ag_tb_reached_qty");
+      var elRem = document.getElementById("ag_tb_rem_qty");
+      var elBonus = document.getElementById("ag_tb_bonus_amt");
+      var box = document.getElementById("agentTargetBonusBox");
+      var btn = document.getElementById("ag_vuna_bonus_btn");
+
+      if (elMonth) elMonth.textContent = t.month;
+      if (elTypes) elTypes.textContent = t.types;
+      if (elTarget) elTarget.textContent = t.qty;
+      if (elReached) elReached.textContent = t.reached;
+      if (elRem) elRem.textContent = rem;
+      if (elBonus) elBonus.textContent = "TZS " + money(t.bonus);
+
+      if (box) box.classList.toggle("target-reached-green", unlocked);
+      if (btn) {
+        if (BONUS_LOCK) {
+          btn.disabled = !unlocked || t.harvested;
+          btn.textContent = t.harvested ? "✓ Imevunwa" : (unlocked ? "Vuna" : "🔒 Vuna");
+        } else {
+          btn.disabled = false;
+          btn.textContent = t.harvested ? "✓ Vuna" : "Vuna";
+        }
+      }
+    }
+
+    function applyHqBonusTarget(raw) {
+      var next = extractTarget(raw);
+      if (!next) return;
+      currentTarget = next;
+      try { localStorage.setItem("ton_last_target_" + LIVE_ROW_ID, JSON.stringify(currentTarget)); } catch (e) {}
+      renderBonusCard();
+    }
+
+    // Rejesha ya mwisho yaliyohifadhiwa kabla ya majibu ya mtandao
+    try {
+      var cached = JSON.parse(localStorage.getItem("ton_last_target_" + LIVE_ROW_ID) || "null");
+      if (cached) applyHqBonusTarget(cached);
+    } catch (e) {}
+    renderBonusCard();
+
+    // Hooks za moja kwa moja na HQ / mfumo wa nje
+    window.tonAgentHqBonusSync = applyHqBonusTarget;
+    var prevSync = window.tonAgentHqSync;
+    window.tonAgentHqSync = function (payload) {
+      if (typeof prevSync === "function") prevSync(payload);
+      applyHqBonusTarget(payload);
+    };
+
+    // Kitufe cha kuvuna
+    var vunaBtn = document.getElementById("ag_vuna_bonus_btn");
+    if (vunaBtn) {
+      vunaBtn.addEventListener("click", function () {
+        var unlocked = Number(currentTarget.reached || 0) >= Number(currentTarget.qty || 0);
+        if (BONUS_LOCK && (!unlocked || currentTarget.harvested)) return;
+        currentTarget.harvested = true;
+        try { localStorage.setItem(harvestKey(), "1"); } catch (e) {}
+        renderBonusCard();
+        if (sb) {
+          sb.from("pos_live_state").upsert({
+            id: LIVE_ROW_ID,
+            payload: { target: currentTarget, bonus_harvested: true },
+            updated_at: new Date().toISOString()
+          }, { onConflict: "id" }).then(function () {}, function () {});
+        }
+        if (bc) {
+          try { bc.postMessage({ id: LIVE_ROW_ID, target: currentTarget, bonus_harvested: true }); } catch (e) {}
+        }
+      });
+    }
+
+    // BroadcastChannel + storage sync
+    var bc = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      bc = new BroadcastChannel(SYNC_CHANNEL);
+      bc.onmessage = function (ev) {
+        var d = ev && ev.data;
+        if (!d) return;
+        if (!d.id || d.id === LIVE_ROW_ID) applyHqBonusTarget(d);
+      };
+    }
+    window.addEventListener("storage", function (ev) {
+      if (ev.key === "ton_last_target_" + LIVE_ROW_ID && ev.newValue) {
+        try { applyHqBonusTarget(JSON.parse(ev.newValue)); } catch (e) {}
+      }
+    });
+
+    // Supabase Realtime + Polling
+    var sb = null;
+    try {
+      if (window.supabase && typeof window.supabase.createClient === "function") {
+        sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false } });
+      }
+    } catch (e) {}
+
+    function pullFromHq() {
+      if (!sb) return;
+      sb.from("pos_live_state")
+        .select("payload")
+        .eq("id", LIVE_ROW_ID)
+        .maybeSingle()
+        .then(function (res) {
+          if (res && res.data && res.data.payload) applyHqBonusTarget(res.data.payload);
+        }, function () {});
+    }
+
+    if (sb && typeof sb.channel === "function") {
+      try {
+        sb.channel("bonus-live-" + LIVE_ROW_ID)
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "pos_live_state", filter: "id=eq." + LIVE_ROW_ID },
+            function (payload) {
+              var row = payload && (payload.new || payload.record);
+              if (row && row.payload) applyHqBonusTarget(row.payload);
+            }
+          )
+          .subscribe();
+      } catch (e) {}
+    }
+
+    pullFromHq();
+    setInterval(pullFromHq, 5000);
+  })();
+</script>
+
+
 
             <div class="grid4" style="margin-top:0; margin-bottom:12px;">
               <div class="stat comm-emp">
