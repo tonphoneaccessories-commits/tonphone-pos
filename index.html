@@ -2384,9 +2384,9 @@
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- ============================================================
+
+   <!-- ============================================================
      CSS YA NYONGEZA KWA AJILI YA MFUMO WA NJE WA DUKA (VIBOX 300,
      SCROLLABLE APPROVED TABLE, HISTORY LOCK)
 ============================================================ -->
@@ -2673,12 +2673,18 @@
 </div>
 
 <!-- ============================================================
-     JAVASCRIPT: SALAMA (NO XSS), DIFF-BASED VIBOX 300, DELEGATED PRINT
+     JAVASCRIPT: SALAMA (NO XSS) + DIFF VIBOX 300 + TARGET PATCH +
+     HQ-TO-SHOP LIVE SYNC
 ============================================================ -->
 <script>
 (function() {
   var HISTORY_VAULT_LOCK_KEY = "ton_foni_shop_history_permanent_lock_v1";
   var SHOP_BONUS_CYCLE_KEY = "ton_foni_shop_bonus_cycle_v1";
+  var SYNC_CHANNEL_NAME = "ton_foni_hq_shop_sync_v1";
+  var SYNC_STORAGE_KEY = "ton_foni_hq_shop_sync_event_v1";
+  var TAB_ID = "tab_" + Math.random().toString(36).slice(2, 10);
+  var syncChannel = (typeof BroadcastChannel !== "undefined") ? new BroadcastChannel(SYNC_CHANNEL_NAME) : null;
+
   var lastBoxesSignature = "";
   var lastHistorySignature = "";
   var lastTodaySignature = "";
@@ -2695,6 +2701,13 @@
 
   function safeIdAttr(val) {
     return String(val == null ? "" : val).replace(/[^a-zA-Z0-9_-]/g, "");
+  }
+
+  function normalizeMatchKey(val) {
+    return String(val == null ? "" : val)
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
   }
 
   function getLockedShopHistory() {
@@ -2714,7 +2727,7 @@
       var sess = JSON.parse(localStorage.getItem("ton_foni_auth_session_v78") || "null");
       if (sess && (sess.branch_id || sess.id)) {
         if (notice) notice.style.display = "none";
-        return { branchId: String(sess.branch_id || sess.id), hasSession: true };
+        return { branchId: String(sess.branch_id || sess.id).trim(), hasSession: true };
       }
     } catch (e) {}
     if (notice) notice.style.display = "block";
@@ -2754,11 +2767,65 @@
       if (window.state && Array.isArray(window.state.bonusClaims)) {
         var brId = getCurrentShopBranchId();
         window.state.bonusClaims = window.state.bonusClaims.filter(function(b) {
-          return String(b.branch_id || "") !== brId;
+          return String((b && (b.branch_id || b.shop_id)) || "").trim() !== brId;
         });
         if (typeof window.save === "function") window.save();
       }
     }
+  }
+
+  function getActiveTargetsList() {
+    var st = window.state || {};
+    var combined = [];
+    if (Array.isArray(st.directBonuses)) combined = combined.concat(st.directBonuses);
+    if (Array.isArray(st.shopTargets)) combined = combined.concat(st.shopTargets);
+    if (Array.isArray(st.targets)) combined = combined.concat(st.targets);
+    return combined;
+  }
+
+  function matchesTargetRecipient(entry, brId) {
+    if (!entry) return false;
+    var targetId = String(entry.branch_id || entry.recipient_id || entry.shop_id || "").trim();
+    var role = normalizeMatchKey(entry.role || "shop");
+    var roleOk = (role === "shop" || role === "branch" || role === "store" || role === "");
+    return targetId === String(brId).trim() && roleOk;
+  }
+
+  function computeReachedQtyForTarget(sales, brId, targetEntry) {
+    var targetKey = normalizeMatchKey(
+      targetEntry && (targetEntry.product_name || targetEntry.item_name || targetEntry.target_product || "zote")
+    );
+    var targetProdId = targetEntry && targetEntry.product_id ? String(targetEntry.product_id).trim() : "";
+    var isAllItems = (!targetKey || targetKey === "zote" || targetKey === "all" || targetKey === "*");
+
+    var periodStart = targetEntry && targetEntry.start_date ? String(targetEntry.start_date).slice(0, 10) : "";
+    var periodEnd = targetEntry && targetEntry.end_date ? String(targetEntry.end_date).slice(0, 10) : "";
+
+    var reached = 0;
+    (sales || []).forEach(function(sl) {
+      if (!sl) return;
+      var slBranch = String(sl.branch_id || sl.shop_id || "").trim();
+      if (slBranch && slBranch !== String(brId).trim()) return;
+
+      var dayKey = String(sl.date_key || sl.created_at || "").slice(0, 10);
+      if (periodStart && dayKey && dayKey < periodStart) return;
+      if (periodEnd && dayKey && dayKey > periodEnd) return;
+
+      var matched = false;
+      if (isAllItems) {
+        matched = true;
+      } else if (targetProdId && sl.product_id && String(sl.product_id).trim() === targetProdId) {
+        matched = true;
+      } else {
+        var saleItemKey = normalizeMatchKey(sl.item_name || sl.name || sl.product_name || "");
+        matched = (saleItemKey === targetKey);
+      }
+
+      if (matched) {
+        reached += Number(sl.qty || sl.quantity || 1);
+      }
+    });
+    return reached;
   }
 
   function getShopStockGroupedByUniqueName() {
@@ -2769,10 +2836,11 @@
 
     stList.forEach(function(item) {
       if (!item) return;
-      if (item.branch_id && String(item.branch_id) !== brId) return;
+      var itemBr = String(item.branch_id || item.shop_id || "").trim();
+      if (itemBr && itemBr !== brId) return;
       var rawName = String(item.name || item.model || item.product_name || "").trim();
       if (!rawName) return;
-      var key = rawName.toLowerCase();
+      var key = normalizeMatchKey(rawName);
       if (!map[key]) {
         map[key] = {
           name: rawName,
@@ -2794,10 +2862,11 @@
 
     salesList.forEach(function(sl) {
       if (!sl) return;
-      if (sl.branch_id && String(sl.branch_id) !== brId) return;
+      var slBr = String(sl.branch_id || sl.shop_id || "").trim();
+      if (slBr && slBr !== brId) return;
       var sName = String(sl.item_name || sl.name || "").trim();
       if (!sName) return;
-      var key = sName.toLowerCase();
+      var key = normalizeMatchKey(sName);
       if (map[key]) {
         map[key].sold += Number(sl.qty || 1);
       }
@@ -2815,8 +2884,8 @@
     var phoneInp = document.getElementById("sh_left_name_inp");
     var phonePrice = document.getElementById("sh_left_price_inp");
     if (phoneInp && phonePrice) {
-      var pVal = String(phoneInp.value || "").trim().toLowerCase();
-      var foundP = products.find(function(x) { return x.name.toLowerCase() === pVal; });
+      var pVal = normalizeMatchKey(phoneInp.value);
+      var foundP = products.find(function(x) { return normalizeMatchKey(x.name) === pVal; });
       phonePrice.value = foundP ? String(foundP.price || 0) : "";
     }
 
@@ -2824,9 +2893,9 @@
     var accName = document.getElementById("sh_right_name_inp");
     var accPrice = document.getElementById("sh_right_price_inp");
     if (accCode && accName && accPrice) {
-      var cVal = String(accCode.value || "").trim().toLowerCase();
+      var cVal = normalizeMatchKey(accCode.value);
       var foundA = products.find(function(x) {
-        return (x.code && x.code.toLowerCase() === cVal) || x.name.toLowerCase() === cVal;
+        return (x.code && normalizeMatchKey(x.code) === cVal) || normalizeMatchKey(x.name) === cVal;
       });
       if (foundA) {
         accName.value = foundA.name;
@@ -2835,32 +2904,27 @@
     }
   }
 
-  function renderShopTargetAndBonus() {
+  window.renderShopTargetAndBonus = function() {
     checkAndResetShopBonusDate30();
     var brId = getCurrentShopBranchId();
-    var bonuses = (window.state && Array.isArray(window.state.directBonuses)) ? window.state.directBonuses : [];
-    var sales = (window.state && Array.isArray(window.state.sales)) ? window.state.sales : [];
+    var st = window.state || {};
+    var targets = getActiveTargetsList();
+    var sales = Array.isArray(st.sales) ? st.sales : [];
+    var claims = Array.isArray(st.bonusClaims) ? st.bonusClaims : [];
 
-    var myBonus = bonuses.slice().reverse().find(function(b) {
-      return b && String(b.recipient_id || "") === brId && String(b.role || "") === "shop";
+    var activeTarget = targets.slice().reverse().find(function(b) {
+      return matchesTargetRecipient(b, brId);
     });
 
-    var targetQty = myBonus ? Number(myBonus.target_qty || 0) : 0;
-    var targetProd = myBonus ? String(myBonus.product_name || "Zote").trim() : "Zote";
-    var bonusAmt = myBonus ? Number(myBonus.bonus_amount || 0) : 0;
-    var targetProdLower = targetProd.toLowerCase();
+    var targetQty = activeTarget ? Number(activeTarget.target_qty || activeTarget.qty || 0) : 0;
+    var targetProd = activeTarget
+      ? String(activeTarget.product_name || activeTarget.item_name || "Zote").trim()
+      : "Zote";
+    var bonusAmt = activeTarget ? Number(activeTarget.bonus_amount || activeTarget.bonus || 0) : 0;
 
-    var reached = 0;
-    sales.forEach(function(sl) {
-      if (!sl || String(sl.branch_id || "") !== brId) return;
-      var itemLower = String(sl.item_name || "").trim().toLowerCase();
-      if (!targetProdLower || targetProdLower === "zote" || itemLower === targetProdLower) {
-        reached += Number(sl.qty || 1);
-      }
-    });
-
+    var reached = activeTarget ? computeReachedQtyForTarget(sales, brId, activeTarget) : 0;
     var rem = Math.max(0, targetQty - reached);
-    var isReached = targetQty > 0 && reached >= targetQty;
+    var isReached = (targetQty > 0 && reached >= targetQty);
 
     var itemEl = document.getElementById("sh_tb_item_name");
     var targetEl = document.getElementById("sh_tb_target_qty");
@@ -2880,12 +2944,13 @@
     if (vunaBtn) vunaBtn.disabled = !isReached;
 
     var harvestedTotal = 0;
-    var claims = (window.state && Array.isArray(window.state.bonusClaims)) ? window.state.bonusClaims : [];
     claims.forEach(function(c) {
-      if (c && String(c.branch_id || "") === brId) harvestedTotal += Number(c.amount || 0);
+      if (!c) return;
+      var cBranch = String(c.branch_id || c.shop_id || "").trim();
+      if (cBranch === brId) harvestedTotal += Number(c.amount || 0);
     });
     if (bonusBoxVal) bonusBoxVal.textContent = fmtMoney(harvestedTotal);
-  }
+  };
 
   function renderShopTodaySoldTable() {
     var box = document.getElementById("sh_today_sold_big_box");
@@ -2897,7 +2962,7 @@
     var brId = getCurrentShopBranchId();
     var sales = (window.state && Array.isArray(window.state.sales)) ? window.state.sales : [];
     var todaySales = sales.filter(function(sl) {
-      if (!sl || String(sl.branch_id || "") !== brId) return false;
+      if (!sl || String(sl.branch_id || sl.shop_id || brId).trim() !== brId) return false;
       var sDay = sl.date_key || String(sl.created_at || "").slice(0, 10);
       return sDay === today;
     });
@@ -2963,7 +3028,7 @@
     if (!box) return;
     var brId = getCurrentShopBranchId();
     var list = getLockedShopHistory().filter(function(sl) {
-      return !sl.branch_id || String(sl.branch_id) === brId;
+      return !sl.branch_id || String(sl.branch_id).trim() === brId;
     });
 
     var sig = brId + "|" + list.map(function(sl) {
@@ -3014,7 +3079,7 @@
     var today = getTodayKey();
     var sales = (window.state && Array.isArray(window.state.sales)) ? window.state.sales : [];
     var todaySales = sales.filter(function(sl) {
-      if (!sl || String(sl.branch_id || "") !== brId) return false;
+      if (!sl || String(sl.branch_id || sl.shop_id || brId).trim() !== brId) return false;
       return (sl.date_key || String(sl.created_at || "").slice(0, 10)) === today;
     });
 
@@ -3042,7 +3107,7 @@
     if (!approvedBox) return;
     var closures = (window.state && Array.isArray(window.state.shopShiftClosures)) ? window.state.shopShiftClosures : [];
     var approvedOnly = closures.filter(function(cl) {
-      return cl && String(cl.branch_id || "") === brId && String(cl.status || "").toLowerCase() === "approved";
+      return cl && String(cl.branch_id || cl.shop_id || "").trim() === brId && String(cl.status || "").toLowerCase() === "approved";
     });
 
     var sig = brId + "|" + approvedOnly.map(function(cl) {
@@ -3118,13 +3183,63 @@
 
   window.refreshShopPortalAll = function() {
     getSessionInfo();
-    renderShopTargetAndBonus();
+    window.renderShopTargetAndBonus();
     syncAutoPriceForShopInputs();
     renderShopTodaySoldTable();
     renderLockedCustomerHistory();
     renderShopPage2CloseAndApproved();
     renderShop300ColoredBoxes();
   };
+
+  window.notifyShopHqSync = function(reason, branchId) {
+    var payload = {
+      type: "HQ_SHOP_SYNC",
+      reason: String(reason || "update"),
+      branch_id: String(branchId || getCurrentShopBranchId()),
+      sourceTabId: TAB_ID,
+      ts: Date.now()
+    };
+
+    try { localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(payload)); } catch (e) {}
+    if (syncChannel) {
+      try { syncChannel.postMessage(payload); } catch (e) {}
+    }
+    try { window.dispatchEvent(new CustomEvent("tonfoni:sync", { detail: payload })); } catch (e) {}
+    window.refreshShopPortalAll();
+  };
+
+  window.syncShopFromRemote = function(remoteState, reason) {
+    if (!remoteState || typeof remoteState !== "object") return;
+    window.state = Object.assign({}, window.state || {}, remoteState);
+    if (typeof window.save === "function") {
+      try { window.save(); } catch (e) {}
+    }
+    window.notifyShopHqSync(reason || "remote_state", getCurrentShopBranchId());
+  };
+
+  function handleIncomingSync(payload) {
+    if (!payload || payload.sourceTabId === TAB_ID) return;
+    window.refreshShopPortalAll();
+  }
+
+  if (syncChannel) {
+    syncChannel.onmessage = function(ev) { handleIncomingSync(ev && ev.data); };
+  }
+
+  window.addEventListener("storage", function(ev) {
+    if (!ev) return;
+    if (ev.key === SYNC_STORAGE_KEY && ev.newValue) {
+      try { handleIncomingSync(JSON.parse(ev.newValue)); } catch (e) {}
+      return;
+    }
+    if (ev.key && (ev.key.indexOf("ton_foni") !== -1 || ev.key.indexOf("state") !== -1)) {
+      window.refreshShopPortalAll();
+    }
+  });
+
+  window.addEventListener("tonfoni:sync", function(ev) {
+    handleIncomingSync(ev && ev.detail);
+  });
 
   var historyBox = document.getElementById("sh_daily_sales_history_bottom");
   if (historyBox) {
@@ -3146,7 +3261,6 @@
     setTimeout(window.refreshShopPortalAll, 300);
   });
 
-  // Poll nyepesi (sekunde 20) ili kuakisi mabadiliko ya nje bila kuchora upya yasiyobadilika
   setInterval(function() {
     var modal = document.getElementById("shopScanPortalModal");
     if (modal && modal.style.display !== "none" && !document.hidden) {
