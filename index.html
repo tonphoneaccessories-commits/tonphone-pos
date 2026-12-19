@@ -2474,316 +2474,28 @@
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
 
     <!-- UKURASA 1 WA DUKA -->
-<div class="sm-two-pages-slide" id="shPageOne">
-  <div class="sm-page-top-arrow-row" style="justify-content:flex-end;">
-    <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopRightPage2" aria-label="Nenda ukurasa wa pili">&#8594;</button>
-  </div>
-
-  <div id="shopOuterTargetGreenCard" class="img-style-target-card active">
-    <div class="img-style-flex-row">
-      <div class="img-style-left-info">
-        <div class="img-style-heading" id="sh_tb_heading">Target ya Bidhaa — <span id="sh_tb_month_name">Desemba</span></div>
-        <div class="img-style-metrics-line">
-          Bidhaa: <b id="sh_tb_item_name">Zote</b> | Target: <b id="sh_tb_target_qty">0</b> | Amefikia: <b id="sh_tb_reached_qty">0</b> | Bado: <b id="sh_tb_rem_qty">0</b>
-        </div>
-        <div class="img-style-bonus-line">
-          Bonasi: <b id="sh_tb_bonus_amt">TZS 0</b>
-        </div>
+    <div class="sm-two-pages-slide" id="shPageOne">
+      <div class="sm-page-top-arrow-row" style="justify-content:flex-end;">
+        <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopRightPage2" aria-label="Nenda ukurasa wa pili">&#8594;</button>
       </div>
-      <div class="img-style-right-col">
-        <div id="sh_hongera_wreath_box" class="hongera-wreath-banner" style="display:none;">
-          🌸 HONGERA 🌸<br>🏆 Bingwa wa Target! 🎉
-        </div>
-        <button type="button" id="sh_vuna_bonus_btn" disabled class="red-vuna-pill-btn" data-act="harvestShopPhoneBonus">Vuna</button>
-      </div>
-    </div>
-  </div>
 
-  <div class="grid4" style="margin-top:0; margin-bottom:10px;">
-    <div class="stat comm-bonus">
-      <small>Bonus</small>
-      <b id="sh_bonus_box_val">TZS 0</b>
-    </div>
-  </div>
-</div>
-
-<script>
-(function () {
-  function tfFmt(n) {
-    var num = Number(n);
-    if (!isFinite(num) || num < 0) num = 0;
-    return "TZS " + Math.round(num).toLocaleString("en-US");
-  }
-  function tfSet(id, val) {
-    var el = document.getElementById(id);
-    if (el) el.textContent = String(val);
-  }
-  function tfNorm(v) {
-    return String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
-  }
-  function tfDigits(v) {
-    return String(v || "").replace(/\D+/g, "");
-  }
-
-  // 1. Chora Target & Bonus kwenye Duka na Wakala kutoka chanzo kimoja
-  window.tfApplyTargetAndBonusEverywhere = function (incoming) {
-    try {
-      var bridge = {};
-      try { bridge = JSON.parse(localStorage.getItem("tf_pos_live_state_v1") || "{}") || {}; } catch (e) {}
-      var st = (typeof loadLiveState === "function" && loadLiveState()) || {};
-      var hq = window.HQ_STATE || window.hqState || {};
-      var src = (incoming && typeof incoming === "object") ? incoming : {};
-
-      var target =
-        (src.target && (src.target.itemName || src.target.qty !== undefined || src.target.bonusAmt !== undefined) ? src.target : null) ||
-        (bridge.target && (bridge.target.itemName || bridge.target.qty !== undefined || bridge.target.bonusAmt !== undefined) ? bridge.target : null) ||
-        (st.target && (st.target.itemName || st.target.qty !== undefined || st.target.bonusAmt !== undefined) ? st.target : null) ||
-        (hq.target && (hq.target.itemName || hq.target.qty !== undefined || hq.target.bonusAmt !== undefined) ? hq.target : null) ||
-        {};
-
-      var bCfg = src.bonusConfig || bridge.bonusConfig || st.bonusConfig || hq.bonusConfig || {};
-      var itemName = String(target.itemName || target.name || bCfg.itemName || "Zote").trim() || "Zote";
-      var qty = Math.max(0, Number(target.qty !== undefined ? target.qty : (target.targetQty !== undefined ? target.targetQty : (bCfg.targetQty || 0))) || 0);
-      var bonusAmt = Math.max(0, Number(target.bonusAmt !== undefined ? target.bonusAmt : (target.bonus !== undefined ? target.bonus : (bCfg.amount || 0))) || 0);
-
-      // Duka
-      tfSet("sh_tb_item_name", itemName);
-      tfSet("sh_tb_target_qty", qty);
-      tfSet("sh_tb_bonus_amt", tfFmt(bonusAmt));
-
-      // Wakala
-      tfSet("ag_tb_item_name", itemName);
-      tfSet("ag_tb_target_qty", qty);
-      tfSet("ag_tb_bonus_amt", tfFmt(bonusAmt));
-
-      var lists = [
-        Array.isArray(src.directBonuses) ? src.directBonuses : [],
-        Array.isArray(bridge.directBonuses) ? bridge.directBonuses : [],
-        Array.isArray(st.directBonuses) ? st.directBonuses : [],
-        Array.isArray(hq.directBonuses) ? hq.directBonuses : []
-      ];
-      var seen = {};
-      var shSum = Number(st.shopBonus || bridge.shopBonus || 0);
-      var agSum = Number(st.agentBonus || bridge.agentBonus || 0);
-
-      var modal = document.getElementById("staffPortalModal");
-      var mText = modal ? modal.textContent : "";
-      var myPhone = tfDigits((mText.match(/0\d{8,9}/) || [""])[0]);
-      var myName = tfNorm((mText.match(/Jina:\s*([^\n]+)/i) || ["", ""])[1]);
-
-      lists.forEach(function (arr) {
-        arr.forEach(function (b) {
-          if (!b || typeof b !== "object") return;
-          var key = b.id ? String(b.id) : JSON.stringify(b);
-          if (seen[key]) return;
-          seen[key] = true;
-
-          var amt = Number(b.amount !== undefined ? b.amount : (b.bonus || 0));
-          if (!isFinite(amt) || amt <= 0) return;
-
-          var role = tfNorm(b.role || b.recipient || b.targetRole || b.group || "");
-          var bPhone = tfDigits(b.phone || b.recipientPhone || b.agentPhone || "");
-          var bName = tfNorm(b.name || b.recipientName || b.agentName || "");
-
-          if (role.indexOf("duka") !== -1 || role.indexOf("shop") !== -1 || role === "all") {
-            shSum += amt;
-          }
-          var isMe = (myPhone && bPhone && myPhone === bPhone) ||
-                       (myName && bName && bName.indexOf(myName) !== -1) ||
-                       role.indexOf("wakala") !== -1 || role.indexOf("agent") !== -1 || role === "all";
-          if (isMe) {
-            agSum += amt;
-          }
-        });
-      });
-
-      if (shSum > 0) tfSet("sh_bonus_box_val", tfFmt(shSum));
-      if (agSum > 0) tfSet("pt_bonus_only", tfFmt(agSum));
-    } catch (e) {}
-  };
-
-  if (typeof window.tfForceApplyTargetBonusDom !== "function") {
-    window.tfForceApplyTargetBonusDom = window.tfApplyTargetAndBonusEverywhere;
-  }
-
-  // 2. HQ kuweka Target & Bonus live
-  window.tfSetTargetFromHQ = function (itemName, qty, bonusAmt, meta) {
-    var st = (typeof loadLiveState === "function" && loadLiveState()) || {};
-    if (!st || typeof st !== "object") st = {};
-
-    var cleanItem = String(itemName || "Zote").trim() || "Zote";
-    var cleanQty = Math.max(0, isFinite(Number(qty)) ? Number(qty) : 0);
-    var cleanBonus = Math.max(0, isFinite(Number(bonusAmt)) ? Number(bonusAmt) : 0);
-    var nowIso = new Date().toISOString();
-
-    st.target = { itemName: cleanItem, qty: cleanQty, bonusAmt: cleanBonus, updated_at: nowIso };
-    st.bonusConfig = { itemName: cleanItem, targetQty: cleanQty, amount: cleanBonus, updated_at: nowIso };
-
-    var m = (meta && typeof meta === "object") ? meta : {};
-    if (cleanBonus > 0 || m.name || m.phone || m.role) {
-      st.directBonuses = Array.isArray(st.directBonuses) ? st.directBonuses : [];
-      st.directBonuses.push({
-        id: "hq_tb_" + Date.now(),
-        role: m.role || "all",
-        recipient: m.recipient || m.role || "all",
-        name: m.name || "",
-        phone: m.phone || "",
-        itemName: cleanItem,
-        amount: cleanBonus,
-        updated_at: nowIso
-      });
-    }
-
-    if (window.HQ_STATE && typeof window.HQ_STATE === "object") {
-      window.HQ_STATE.target = st.target;
-      window.HQ_STATE.bonusConfig = st.bonusConfig;
-      window.HQ_STATE.directBonuses = st.directBonuses;
-    }
-
-    if (typeof saveLiveState === "function") {
-      try { saveLiveState(st); } catch (e) {}
-    }
-
-    try {
-      localStorage.setItem("tf_pos_live_state_v1", JSON.stringify({
-        target: st.target,
-        bonusConfig: st.bonusConfig,
-        directBonuses: Array.isArray(st.directBonuses) ? st.directBonuses : [],
-        stock: Array.isArray(st.stock) ? st.stock : [],
-        shopBonus: st.shopBonus || 0,
-        agentBonus: st.agentBonus || 0,
-        updated_at: nowIso
-      }));
-    } catch (e) {}
-
-    if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
-      try {
-        window.tfPushTargetAndBonusFromHQ({
-          itemName: cleanItem,
-          targetQty: cleanQty,
-          bonusAmt: cleanBonus,
-          directBonus: cleanBonus,
-          recipient: m.phone || m.name || m.role || "all"
-        });
-      } catch (e) {}
-    }
-    if (typeof pushStateToCloudLive === "function") {
-      try { pushStateToCloudLive(); } catch (e) {}
-    }
-    if (typeof executeSupabaseUpsertLive === "function") {
-      try { executeSupabaseUpsertLive(); } catch (e) {}
-    }
-    window.tfApplyTargetAndBonusEverywhere(st);
-    if (typeof renderAllPortals === "function") {
-      try { renderAllPortals(); } catch (e) {}
-    }
-  };
-
-  // 3. Vunja kizuizi cha kusoma Target Live (force pull bila kuganda kwenye cache)
-  window.tfForcePullTargetLive = function () {
-    try {
-      window.__tfPullLastUpdatedAt = "";
-      if (typeof isPullingRemote !== "undefined") {
-        try { isPullingRemote = false; } catch (e) {}
-      }
-      if (typeof sbClient !== "undefined" && sbClient && typeof MASTER_LIVE_DOC_ID !== "undefined") {
-        sbClient
-          .from("pos_live_state")
-          .select("payload, updated_at")
-          .eq("id", MASTER_LIVE_DOC_ID)
-          .maybeSingle()
-          .then(function (res) {
-            if (!res || res.error || !res.data || !res.data.payload) return;
-            var payload = res.data.payload;
-            if (typeof applyIncomingFullState === "function") {
-              try { applyIncomingFullState(payload, true); } catch (e) {}
-            }
-            window.tfApplyTargetAndBonusEverywhere(payload);
-            if (typeof renderAllPortals === "function") {
-              try { renderAllPortals(); } catch (e) {}
-            }
-          }, function () {});
-      }
-      window.tfApplyTargetAndBonusEverywhere();
-    } catch (e) {}
-  };
-
-  // 4. Vuta moja kwa moja kutoka pos_live_state bila kuzuiliwa na updated_at
-  window.pullStateFromCloudLive = function () {
-    if (typeof sbClient === "undefined" || !sbClient) return;
-    try {
-      if (typeof isPullingRemote !== "undefined") {
-        try { isPullingRemote = false; } catch (e) {}
-      }
-      sbClient
-        .from("pos_live_state")
-        .select("payload, updated_at")
-        .eq("id", MASTER_LIVE_DOC_ID)
-        .maybeSingle()
-        .then(function (res) {
-          if (!res || res.error || !res.data || !res.data.payload) return;
-          var payload = res.data.payload;
-          window.__tfPullLastUpdatedAt = String(res.data.updated_at || "");
-          if (typeof applyIncomingFullState === "function") {
-            try { applyIncomingFullState(payload, true); } catch (e) {}
-          }
-          window.tfApplyTargetAndBonusEverywhere(payload);
-          if (typeof renderAllPortals === "function") {
-            try { renderAllPortals(); } catch (e) {}
-          }
-        }, function () {});
-    } catch (e) {}
-  };
-
-  // 5. Listeners za storage, uandishi wa HQ, na polling ya haraka
-  window.addEventListener("storage", function (ev) {
-    if (!ev || !ev.key) return;
-    if (typeof STORE_KEY !== "undefined" && ev.key === STORE_KEY && ev.newValue) {
-      try {
-        var parsed = JSON.parse(ev.newValue);
-        if (typeof applyIncomingFullState === "function") applyIncomingFullState(parsed, false);
-        window.tfApplyTargetAndBonusEverywhere(parsed);
-      } catch (e) {}
-    } else if (typeof TF_BRIDGE_KEY !== "undefined" && ev.key === TF_BRIDGE_KEY) {
-      try {
-        if (typeof renderAllPortals === "function") renderAllPortals();
-        window.tfApplyTargetAndBonusEverywhere();
-      } catch (e) {}
-    }
-  });
-
-  document.addEventListener("input", function (ev) {
-    var el = ev && ev.target;
-    if (!el || !el.id) return;
-    if (/target|bonus|qty|item/i.test(el.id)) {
-      clearTimeout(window.__tfHqWriteTimer);
-      window.__tfHqWriteTimer = setTimeout(function () {
-        if (typeof pushStateToCloudLive === "function") {
-          try { pushStateToCloudLive(); } catch (e) {}
-        }
-        window.tfForcePullTargetLive();
-      }, 250);
-    }
-  }, true);
-
-  setInterval(function () {
-    if (document.visibilityState === "hidden") return;
-    window.tfForcePullTargetLive();
-  }, 1500);
-
-  window.addEventListener("load", function () {
-    setTimeout(function () {
-      window.tfForcePullTargetLive();
-    }, 600);
-  });
-})();
-</script>
-
-
-      <div class="grid4" style="margin-top:0; margin-bottom:10px;">
-        <div class="stat comm-bonus">
-          <small>Bonus</small>
-          <b id="sh_bonus_box_val">TZS 0</b>
+      <div id="shopOuterTargetGreenCard" class="img-style-target-card active">
+        <div class="img-style-flex-row">
+          <div class="img-style-left-info">
+            <div class="img-style-heading" id="sh_tb_heading">Target ya Bidhaa — <span id="sh_tb_month_name">Desemba</span></div>
+            <div class="img-style-metrics-line">
+              Bidhaa: <b id="sh_tb_item_name">Zote</b> | Target: <b id="sh_tb_target_qty">0</b> | Amefikia: <b id="sh_tb_reached_qty">0</b> | Bado: <b id="sh_tb_rem_qty">0</b>
+            </div>
+            <div class="img-style-bonus-line">
+              Bonasi: <b id="sh_tb_bonus_amt">TZS 0</b>
+            </div>
+          </div>
+          <div class="img-style-right-col">
+            <div id="sh_hongera_wreath_box" class="hongera-wreath-banner" style="display:none;">
+              🌸 HONGERA 🌸<br>🏆 Bingwa wa Target! 🎉
+            </div>
+            <button type="button" id="sh_vuna_bonus_btn" disabled class="red-vuna-pill-btn" data-act="harvestShopPhoneBonus">Vuna</button>
+          </div>
         </div>
       </div>
 
@@ -3308,82 +3020,17 @@
     renderAllPortals();
   };
 
-    // HQ kuweka Target live
-  window.tfSetTargetFromHQ = function (itemName, qty, bonusAmt, meta) {
-    const st = (typeof loadLiveState === "function" && loadLiveState()) || {};
-    const cleanItem = String(itemName || "Zote").trim() || "Zote";
-    const cleanQty = Math.max(0, isFinite(Number(qty)) ? Number(qty) : 0);
-    const cleanBonus = Math.max(0, isFinite(Number(bonusAmt)) ? Number(bonusAmt) : 0);
-    const nowIso = new Date().toISOString();
-
+  // HQ kuweka Target live
+  window.tfSetTargetFromHQ = function (itemName, qty, bonusAmt) {
+    const st = loadLiveState();
     st.target = {
-      itemName: cleanItem,
-      qty: cleanQty,
-      bonusAmt: cleanBonus,
-      updated_at: nowIso
+      itemName: itemName || "Zote",
+      qty: Number(qty || 0),
+      bonusAmt: Number(bonusAmt || 0)
     };
-
-    if (meta && typeof meta === "object" && cleanBonus > 0) {
-      st.directBonuses = Array.isArray(st.directBonuses) ? st.directBonuses : [];
-      st.directBonuses.push({
-        id: "hq_tb_" + Date.now(),
-        role: meta.role || "agent",
-        recipient: meta.recipient || meta.role || "agent",
-        name: meta.name || "",
-        phone: meta.phone || "",
-        itemName: cleanItem,
-        amount: cleanBonus,
-        updated_at: nowIso
-      });
-    }
-
-    if (window.HQ_STATE && typeof window.HQ_STATE === "object") {
-      window.HQ_STATE.target = st.target;
-      if (Array.isArray(st.directBonuses)) {
-        window.HQ_STATE.directBonuses = st.directBonuses;
-      }
-    }
-
-    if (typeof saveLiveState === "function") {
-      saveLiveState(st);
-    }
-
-    try {
-      localStorage.setItem("tf_pos_live_state_v1", JSON.stringify({
-        target: st.target,
-        directBonuses: Array.isArray(st.directBonuses) ? st.directBonuses : [],
-        stock: Array.isArray(st.stock) ? st.stock : [],
-        updated_at: nowIso
-      }));
-    } catch (e) {}
-
-    if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
-      try {
-        window.tfPushTargetAndBonusFromHQ({
-          itemName: cleanItem,
-          targetQty: cleanQty,
-          bonusAmt: cleanBonus,
-          directBonus: cleanBonus,
-          recipient: (meta && (meta.phone || meta.name)) || "all"
-        });
-      } catch (e) {}
-    }
-
-    if (typeof pushStateToCloudLive === "function") {
-      try { pushStateToCloudLive(); } catch (e) {}
-    }
-    if (typeof executeSupabaseUpsertLive === "function") {
-      try { executeSupabaseUpsertLive(); } catch (e) {}
-    }
-    if (typeof renderAllPortals === "function") {
-      renderAllPortals();
-    }
-    if (typeof window.tfSyncDirectBonusToAgentCard === "function") {
-      try { window.tfSyncDirectBonusToAgentCard(); } catch (e) {}
-    }
+    saveLiveState(st);
+    renderAllPortals();
   };
-
-
 
   // Print Risiti ya Mteja
   window.tfPrintReceipt = function (customer, itemName, qty, total, dateTime) {
@@ -3468,7 +3115,6 @@
     if (shWreath) shWreath.style.display = shCanVuna ? "block" : "none";
 
     // Target Wakala
-    const agReached = getReachedQty(st, st.agentTodaySales);
     const agReached = getReachedQty(st, st.agentTodaySales);
     const agRem = Math.max(0, shTargetQty - agReached);
     setTxt("ag_tb_month_name", monthName);
