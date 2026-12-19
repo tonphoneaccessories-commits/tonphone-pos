@@ -3020,17 +3020,82 @@
     renderAllPortals();
   };
 
-  // HQ kuweka Target live
-  window.tfSetTargetFromHQ = function (itemName, qty, bonusAmt) {
-    const st = loadLiveState();
+    // HQ kuweka Target live
+  window.tfSetTargetFromHQ = function (itemName, qty, bonusAmt, meta) {
+    const st = (typeof loadLiveState === "function" && loadLiveState()) || {};
+    const cleanItem = String(itemName || "Zote").trim() || "Zote";
+    const cleanQty = Math.max(0, isFinite(Number(qty)) ? Number(qty) : 0);
+    const cleanBonus = Math.max(0, isFinite(Number(bonusAmt)) ? Number(bonusAmt) : 0);
+    const nowIso = new Date().toISOString();
+
     st.target = {
-      itemName: itemName || "Zote",
-      qty: Number(qty || 0),
-      bonusAmt: Number(bonusAmt || 0)
+      itemName: cleanItem,
+      qty: cleanQty,
+      bonusAmt: cleanBonus,
+      updated_at: nowIso
     };
-    saveLiveState(st);
-    renderAllPortals();
+
+    if (meta && typeof meta === "object" && cleanBonus > 0) {
+      st.directBonuses = Array.isArray(st.directBonuses) ? st.directBonuses : [];
+      st.directBonuses.push({
+        id: "hq_tb_" + Date.now(),
+        role: meta.role || "agent",
+        recipient: meta.recipient || meta.role || "agent",
+        name: meta.name || "",
+        phone: meta.phone || "",
+        itemName: cleanItem,
+        amount: cleanBonus,
+        updated_at: nowIso
+      });
+    }
+
+    if (window.HQ_STATE && typeof window.HQ_STATE === "object") {
+      window.HQ_STATE.target = st.target;
+      if (Array.isArray(st.directBonuses)) {
+        window.HQ_STATE.directBonuses = st.directBonuses;
+      }
+    }
+
+    if (typeof saveLiveState === "function") {
+      saveLiveState(st);
+    }
+
+    try {
+      localStorage.setItem("tf_pos_live_state_v1", JSON.stringify({
+        target: st.target,
+        directBonuses: Array.isArray(st.directBonuses) ? st.directBonuses : [],
+        stock: Array.isArray(st.stock) ? st.stock : [],
+        updated_at: nowIso
+      }));
+    } catch (e) {}
+
+    if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
+      try {
+        window.tfPushTargetAndBonusFromHQ({
+          itemName: cleanItem,
+          targetQty: cleanQty,
+          bonusAmt: cleanBonus,
+          directBonus: cleanBonus,
+          recipient: (meta && (meta.phone || meta.name)) || "all"
+        });
+      } catch (e) {}
+    }
+
+    if (typeof pushStateToCloudLive === "function") {
+      try { pushStateToCloudLive(); } catch (e) {}
+    }
+    if (typeof executeSupabaseUpsertLive === "function") {
+      try { executeSupabaseUpsertLive(); } catch (e) {}
+    }
+    if (typeof renderAllPortals === "function") {
+      renderAllPortals();
+    }
+    if (typeof window.tfSyncDirectBonusToAgentCard === "function") {
+      try { window.tfSyncDirectBonusToAgentCard(); } catch (e) {}
+    }
   };
+
+
 
   // Print Risiti ya Mteja
   window.tfPrintReceipt = function (customer, itemName, qty, total, dateTime) {
