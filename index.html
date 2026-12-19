@@ -6004,15 +6004,26 @@ function save() {
 }
 
 window.addEventListener("storage", function(ev) {
-  if (ev && ev.key === STORE_KEY && ev.newValue) {
+  if (!ev || !ev.key) return;
+  if (ev.key === STORE_KEY && ev.newValue) {
     try {
       var parsed = JSON.parse(ev.newValue);
-      applyIncomingFullState(parsed, false);
+      if (typeof applyIncomingFullState === "function") {
+        applyIncomingFullState(parsed, false);
+      }
     } catch (e) {}
-  } else if (ev && ev.key === TF_BRIDGE_KEY && typeof window.renderAllPortals === "function") {
-    try { window.renderAllPortals(); } catch (e) {}
+  } else if (ev.key === TF_BRIDGE_KEY) {
+    try {
+      if (typeof window.renderAllPortals === "function") {
+        window.renderAllPortals();
+      }
+      if (typeof window.tfForceApplyTargetBonusDom === "function") {
+        window.tfForceApplyTargetBonusDom();
+      }
+    } catch (e) {}
   }
 });
+
 window.addEventListener("online", function() {
   pullStateFromCloudLive();
   if (pendingPushQueued) executeSupabaseUpsertLive();
