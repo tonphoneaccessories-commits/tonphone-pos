@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WA NJE WA DUKA (KURASA 3) — ANZA HAPA -->
+    <!-- MFUMO WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KIKAMILIFU -->
 <div id="shopScanPortalModal">
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
     <!-- UKURASA 1 WA DUKA -->
@@ -2514,6 +2514,24 @@
   </div>
 </div>
 
+<!-- HQ: KADI YA FAIDA YA DUKA (KITUFE CHA "DAI RISTI" NDANI JUU KULIA) -->
+<div id="hqApproveShiftCard" class="card" style="background:#ecfdf5; border:2px solid #059669; margin-top:4px; min-height:125px;">
+  <div class="box-head" style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+    <b style="color:#065f46; font-size:14px;">Faida ya Duka &amp; Hesabu Zinazosubiri Kuthibitishwa</b>
+    <button
+      type="button"
+      id="hq_dai_risti_btn"
+      data-act="hqDaiRisti"
+      onclick="window.hqDaiRisti('MOSHI-MJINI')"
+      style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap; flex-shrink:0;"
+    >
+      Dai Risti
+    </button>
+  </div>
+  <div id="hq_receipt_status_line" style="display:none; margin-top:6px; font-size:11.5px; color:#065f46; font-weight:bold;"></div>
+  <div id="hq_pending_shifts_box" style="margin-top:8px;"></div>
+</div>
+
 <script>
 (function () {
   const DEMAND_KEY = "tf_hq_dai_risti_state_v1";
@@ -2558,6 +2576,16 @@
     if (typeof window.renderAllPortals === "function") window.renderAllPortals();
   }
 
+  function cleanupDaiRisti() {
+    const card = document.getElementById("hqApproveShiftCard");
+    document.querySelectorAll('[id*="hq_warning"], [id*="hq_alert"], .hq-warning-banner').forEach((el) => el.remove());
+    document.querySelectorAll('#hq_dai_risti_btn, [data-act="hqDaiRisti"]').forEach((btn) => {
+      const insideShop = !!btn.closest("#shopScanPortalModal");
+      const insideCard = card ? card.contains(btn) : false;
+      if (insideShop || !insideCard) btn.remove();
+    });
+  }
+
   function readDemand() {
     const stReq = window.state && window.state.hqReceiptDemand;
     if (stReq) return stReq;
@@ -2572,34 +2600,81 @@
     syncCloud();
   }
 
-  // Muuza duka akituma risiti kwenye #sh_tx_6555_card
-  window.shMarkDayReceiptSubmitted = function (dateStr) {
-    const d = readDemand() || {};
-    const targetDate = dateStr || todayISO();
-    const next = { ...d, date: targetDate, demanded: false, fulfilled: true, submittedDate: targetDate, updatedAt: Date.now() };
-    writeDemand(next);
-    window.shSyncReceiptAndStockAlerts();
+  // HQ kubonyeza "Dai Risti"
+  window.hqDaiRisti = function (shopName) {
+    const demand = {
+      shop: shopName || "MOSHI-MJINI",
+      date: todayISO(),
+      demanded: true,
+      fulfilled: false,
+      dismissedForever: false,
+      updatedAt: Date.now()
+    };
+    writeDemand(demand);
+    syncAlerts();
   };
 
-  // Tahadhari ya risiti ya siku husika + stock < 5 pc
-  window.shSyncReceiptAndStockAlerts = function () {
+  // Duka likishatuma risiti -> tahadhari inaondoka mara moja na hairejei tena
+  window.shMarkReceiptSentDone = function (dateStr) {
+    const targetDate = dateStr || todayISO();
+    const d = readDemand() || {};
+    const next = {
+      ...d,
+      shop: d.shop || "MOSHI-MJINI",
+      date: targetDate,
+      demanded: false,
+      fulfilled: true,
+      dismissedForever: true,
+      submittedDate: targetDate,
+      updatedAt: Date.now()
+    };
+    writeDemand(next);
+    syncAlerts();
+  };
+
+  // Toa kizuizi cha Bonus: ikiwa hakuna target iliyoandikwa, Bonus haina kizuizi na inabaki 0
+  window.shSyncBonusWithoutTargetLock = function () {
+    const st = window.state || {};
+    const t = st.shopTarget || {};
+    const hasTarget = Boolean(String(t.itemName || "").trim()) && Number(t.qty || 0) > 0;
+    const bonusEl = document.getElementById("sh_bonus_box_val");
+    if (!bonusEl) return;
+
+    if (!hasTarget) {
+      st.shopBonusHarvested = 0;
+      bonusEl.textContent = "TZS 0";
+      return;
+    }
+    const harvested = Math.max(0, Number(st.shopBonusHarvested || 0));
+    bonusEl.textContent = "TZS " + harvested.toLocaleString("en-US");
+  };
+
+  function syncAlerts() {
+    cleanupDaiRisti();
+    window.shSyncBonusWithoutTargetLock();
+
     const today = todayISO();
     const st = window.state || {};
     const demand = readDemand();
-
-    const txCard = document.getElementById("sh_tx_6555_card");
-    const submittedToday =
-      (demand && demand.fulfilled && demand.submittedDate === today) ||
-      (st.shopSubmittedReceiptDate === today) ||
-      (txCard && new RegExp(today).test(txCard.textContent || "") && /imetumwa|sent|approved|sahihi/i.test(txCard.textContent || ""));
-
     const recBanner = document.getElementById("sh_receipt_reminder_banner");
     const recDate = document.getElementById("sh_receipt_reminder_date");
-    const shouldRemindReceipt = !!(demand && demand.demanded && (demand.date || today) === today && !submittedToday);
+    const hqLine = document.getElementById("hq_receipt_status_line");
 
-    if (recBanner) recBanner.style.display = shouldRemindReceipt ? "block" : "none";
+    // HQ haioni tahadhari kabla ya kudai wala baada ya kutumwa
+    if (hqLine) hqLine.style.display = "none";
+
+    const activeForShop = !!(
+      demand &&
+      demand.demanded &&
+      !demand.fulfilled &&
+      !demand.dismissedForever &&
+      (demand.date || today) === today
+    );
+
+    if (recBanner) recBanner.style.display = activeForShop ? "block" : "none";
     if (recDate) recDate.textContent = (demand && demand.date) || today;
 
+    // Tahadhari ya stock < 5 pc
     const lowItems = [];
     const pools = [
       ...(Array.isArray(st.phonesStock) ? st.phonesStock : []),
@@ -2614,14 +2689,10 @@
     const lowBanner = document.getElementById("sh_low_stock_reminder_banner");
     const lowTxt = document.getElementById("sh_low_stock_items_txt");
     if (lowBanner && lowTxt) {
-      if (lowItems.length > 0) {
-        lowTxt.textContent = lowItems.join(", ");
-        lowBanner.style.display = "block";
-      } else {
-        lowBanner.style.display = "none";
-      }
+      lowTxt.textContent = lowItems.join(", ");
+      lowBanner.style.display = lowItems.length > 0 ? "block" : "none";
     }
-  };
+  }
 
   // Target & Bonus: bidhaa iliyoandikiwa pekee ndiyo inajihesabu
   window.shRecalculateTargetFromSales = function (soldItemName, soldQty) {
@@ -2669,8 +2740,7 @@
     setText("sh_tb_rem_qty", String(remQty));
     setText("sh_tb_bonus_amt", "TZS " + bonusAmt.toLocaleString("en-US"));
 
-    const harvested = Math.max(0, Number(st.shopBonusHarvested || 0));
-    setText("sh_bonus_box_val", "TZS " + harvested.toLocaleString("en-US"));
+    window.shSyncBonusWithoutTargetLock();
 
     const vunaBtn = document.getElementById("sh_vuna_bonus_btn");
     if (vunaBtn) {
@@ -2832,6 +2902,19 @@
     alert("Hesabu zimetumwa HQ. Mauzo ya leo yamefutwa kusubiri kesho.");
   };
 
+  window.hqApproveShiftSafe = function (entryId) {
+    const demand = readDemand();
+    const today = todayISO();
+    if (demand && demand.demanded && !demand.fulfilled && !demand.dismissedForever && (demand.date || today) === today) {
+      alert("Imekataliwa ku-approve: Muuza duka bado hajatuma risiti sahihi ya " + (demand.date || today) + ".");
+      return false;
+    }
+    if (typeof window.hqApproveShiftSale === "function") {
+      return window.hqApproveShiftSale(entryId);
+    }
+    return true;
+  };
+
   window.shCheckShiftSendBtnState = function () {
     const nameVal = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
     const amtRaw = document.getElementById("sh_extra_income_inp")?.value;
@@ -2874,7 +2957,7 @@
 
   window.shRenderAllShopViews = function () {
     checkMidnightReset();
-    window.shSyncReceiptAndStockAlerts();
+    syncAlerts();
     const st = window.state || {};
     const today = todayISO();
     const dateLbl = document.getElementById("sh_today_sold_date_lbl");
@@ -2917,40 +3000,57 @@
     }
   };
 
-  const bonusEl = document.getElementById("sh_bonus_box_val");
-  function enforceBonus() {
-    if (!bonusEl) return;
-    const harvested = Math.max(0, Number((window.state && window.state.shopBonusHarvested) || 0));
-    const expected = "TZS " + harvested.toLocaleString("en-US");
-    if (bonusEl.textContent !== expected) bonusEl.textContent = expected;
+  const txCard = document.getElementById("sh_tx_6555_card");
+  if (txCard) {
+    new MutationObserver(() => {
+      const today = todayISO();
+      const txt = txCard.textContent || "";
+      if (new RegExp(today).test(txt) && /imetumwa|sent|approved|sahihi/i.test(txt)) {
+        window.shMarkReceiptSentDone(today);
+      } else {
+        syncAlerts();
+      }
+    }).observe(txCard, { childList: true, characterData: true, subtree: true });
   }
 
-  if (bonusEl) {
-    new MutationObserver(enforceBonus).observe(bonusEl, { childList: true, characterData: true, subtree: true });
-  }
+  ["renderAllPortals", "renderAll"].forEach((fnName) => {
+    const orig = window[fnName];
+    if (typeof orig === "function" && !orig._tfCompleteGuard) {
+      const wrapped = function (...args) {
+        const res = orig.apply(this, args);
+        window.shUpdateTargetAndBonusUI();
+        syncAlerts();
+        return res;
+      };
+      wrapped._tfCompleteGuard = true;
+      window[fnName] = wrapped;
+    }
+  });
 
   if (bc) {
     bc.onmessage = function (ev) {
       if (ev.data && ev.data.type === "SH_RECEIPT_SYNC") {
         window.state = window.state || {};
         window.state.hqReceiptDemand = ev.data.demand;
-        window.shSyncReceiptAndStockAlerts();
+        syncAlerts();
       }
     };
   }
 
   window.addEventListener("storage", function (e) {
     if (e.key === DEMAND_KEY || /pos_live_state/i.test(String(e.key))) {
-      window.shSyncReceiptAndStockAlerts();
+      syncAlerts();
     }
   });
 
+  new MutationObserver(cleanupDaiRisti).observe(document.body, { childList: true, subtree: true });
+
   document.addEventListener("DOMContentLoaded", function () {
     checkMidnightReset();
+    cleanupDaiRisti();
     window.shPopulatePhoneSelect();
     window.shUpdateTargetAndBonusUI();
-    enforceBonus();
-    window.shSyncReceiptAndStockAlerts();
+    syncAlerts();
     window.shRenderAllShopViews();
     window.shCheckShiftSendBtnState();
   });
