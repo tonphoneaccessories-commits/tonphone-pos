@@ -2287,8 +2287,8 @@
       </div>
     </div>
 
-    <!-- 1. HQ (UKURASA WA DUKA TU — MWANZONI KABISA): JEDWALI LA DAI RISTI -->
-<div id="hqDaiRistiShopCard" data-hq-page="shop" class="card" style="background:#ecfdf5; border:2px solid #059669; margin-top:4px; min-height:125px; padding:12px; border-radius:12px;">
+    <!-- 1. HQ (UKURASA WA DUKA TU): JEDWALI LA FAIDA & HESABU ZINAZOSUBIRI KUTHIBITISHWA -->
+<div id="hqApproveShiftCard" data-hq-page="shop" class="card" style="background:#ecfdf5; border:2px solid #059669; margin-top:4px; min-height:125px; padding:12px; border-radius:12px;">
   <div class="box-head" style="display:flex; justify-content:flex-end; align-items:center; gap:8px;">
     <button
       type="button"
@@ -2306,7 +2306,7 @@
     <input
       type="search"
       id="hq_shift_sender_filter_inp"
-      placeholder="Chuja / tafuta jina la aliyetuma (mf. MOSHI-MJINI)..."
+      placeholder="Chuja / tafuta jina la aliyetuma..."
       style="flex:1; padding:7px 10px; border:1.5px solid #10b981; border-radius:8px; font-size:12.5px; background:#fff;"
     />
   </div>
@@ -2507,7 +2507,7 @@
   </div>
 </div>
 
-<!-- 3. SCRIPT YA KUUNGANISHA -->
+<!-- 3. SCRIPT YA KUUNGANISHA HQ NA MFUMO WA NJE WA DUKA -->
 <script>
 (function () {
   const RISITI_KEY = "tf_hq_daily_risiti_state_v1";
@@ -2557,30 +2557,13 @@
     if (typeof window.renderAllPortals === "function") window.renderAllPortals();
   }
 
-  function isShopHqPageActive() {
-    const card = document.getElementById("hqDaiRistiShopCard");
-    if (!card) return false;
-    const activeTab = document.querySelector('.tab.active, .nav-btn.active, [data-hq-tab].active');
-    if (activeTab) {
-      const tabVal = (activeTab.getAttribute("data-hq-tab") || activeTab.textContent || "").toLowerCase();
-      if (/agent|distributor|wakala|admin|settings|mipangilio/.test(tabVal) && !/duka|shop/.test(tabVal)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function cleanupButtonsAndScope() {
-    const card = document.getElementById("hqDaiRistiShopCard");
-    document.querySelectorAll('#hq_dai_risti_btn, #hq_daily_city_btn, [data-act="hqDaiRisti"], [data-act="hqDailyCity"]').forEach((el) => el.remove());
+  function cleanupOutsideDuplicates() {
+    const card = document.getElementById("hqApproveShiftCard");
+    document.querySelectorAll('#hq_dai_risti_btn, #hq_daily_city_btn, [data-act="hqDaiRisti"], [data-act="hqDailyCity"], #sh_daily_city_midnight_warning').forEach((el) => el.remove());
     document.querySelectorAll('#hq_daily_risiti_btn, [data-act="hqDailyRisiti"]').forEach((btn) => {
-      const inShop = !!btn.closest("#shopScanPortalModal");
-      const inCard = card ? card.contains(btn) : false;
-      if (inShop || !inCard) btn.remove();
+      if (!card || !card.contains(btn)) btn.remove();
     });
-    if (card) {
-      card.style.display = isShopHqPageActive() ? "" : "none";
-    }
+    try { localStorage.removeItem("tf_daily_city_065555830_v1"); } catch {}
   }
 
   function readDemand() {
@@ -2645,7 +2628,7 @@
   };
 
   function syncAlerts() {
-    cleanupButtonsAndScope();
+    cleanupOutsideDuplicates();
     window.shSyncBonusWithoutTargetLock();
 
     const today = todayISO();
@@ -2685,9 +2668,10 @@
   }
 
   window.hqRenderPendingShiftsQueue = function () {
-    const box = document.getElementById("hq_pending_shifts_box");
-    const badge = document.getElementById("hq_pending_shifts_count_badge");
-    const filterInp = document.getElementById("hq_shift_sender_filter_inp");
+    const card = document.getElementById("hqApproveShiftCard");
+    const box = card ? card.querySelector("#hq_pending_shifts_box") : null;
+    const badge = card ? card.querySelector("#hq_pending_shifts_count_badge") : null;
+    const filterInp = card ? card.querySelector("#hq_shift_sender_filter_inp") : null;
     if (!box) return;
 
     const st = window.state || {};
@@ -2982,7 +2966,7 @@
     if (act === "shSellLeftItem") window.shSellLeftItem();
     if (act === "harvestShopPhoneBonus") window.harvestShopPhoneBonus();
     if (act === "shCloseShiftAndSendHQ") window.shCloseShiftAndSendHQ();
-    setTimeout(cleanupButtonsAndScope, 0);
+    setTimeout(cleanupOutsideDuplicates, 0);
   });
 
   function checkMidnightReset() {
@@ -3074,11 +3058,11 @@
     }
   });
 
-  new MutationObserver(cleanupButtonsAndScope).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(cleanupOutsideDuplicates).observe(document.body, { childList: true, subtree: true });
 
   document.addEventListener("DOMContentLoaded", function () {
     checkMidnightReset();
-    cleanupButtonsAndScope();
+    cleanupOutsideDuplicates();
     window.shPopulatePhoneSelect();
     window.shUpdateTargetAndBonusUI();
     syncAlerts();
