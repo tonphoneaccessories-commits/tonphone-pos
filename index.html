@@ -6965,7 +6965,43 @@ setTimeout(function() {
 
       function dismissDailyLowStockAlert() {
         document.getElementById("dailyLowStockAlertModal").classList.remove("active");
-      }
+      }function getActiveBonusForUser(role, id, name) {
+  var targetId = String(id || "").trim();
+  var targetName = String(name || "").trim().toLowerCase();
+  var list = (state.directBonuses || []).filter(function(b) {
+    if (!b || b.harvested) return false;
+    var roleOk = !role || String(b.role || "") === String(role);
+    var idOk = targetId && String(b.recipient_id || "").trim() === targetId;
+    var nameOk = targetName && String(b.recipient_name || "").trim().toLowerCase() === targetName;
+    return roleOk && (idOk || nameOk);
+  });
+  var bonus = list.length ? list[list.length - 1] : null;
+  if (!bonus) return null;
+
+  var p1 = String(bonus.product1 || "Zote").trim().toLowerCase();
+  var p2 = String(bonus.product2 || "").trim().toLowerCase();
+  var reachedQty = (state.sales || []).reduce(function(sum, s) {
+    if (!s) return sum;
+    var ownerMatch =
+      (role === "staff" && targetId && String(s.emp_id || "") === targetId) ||
+      (role === "shop" && targetId && String(s.branch_id || "") === targetId && !s.emp_id) ||
+      (role === "supplier" && targetId && String(s.supplier_id || "") === targetId);
+    if (!ownerMatch) return sum;
+    var item = String(s.item_name || "").trim().toLowerCase();
+    var prodOk = (p1 === "zote" || p1 === "all" || item === p1 || (p2 && item === p2));
+    return prodOk ? sum + Number(s.qty || 0) : sum;
+  }, 0);
+
+  var targetQty = Math.max(1, Number(bonus.target_qty || 1));
+  return {
+    bonus: bonus,
+    targetQty: targetQty,
+    reachedQty: reachedQty,
+    remQty: Math.max(0, targetQty - reachedQty),
+    reached: reachedQty >= targetQty
+  };
+}
+
 
       /* RENDER YA VIBOX 300 (CHOOSE KWANZA JUU) */
       function render300GridBoxes(containerId, itemsList) {
@@ -7016,6 +7052,24 @@ setTimeout(function() {
             "</div>";
           }).join("") : "<div style='color:#64748b;'>Hakuna maombi mapya kutoka kwa Admin.</div>";
         }
+  var activeSess = (typeof activeSessionMemory !== "undefined" && activeSessionMemory) ? activeSessionMemory : null;
+  if (activeSess && activeSess.role === "staff") {
+    var agBonusInfo = getActiveBonusForUser("staff", activeSess.id, activeSess.name);
+    var agCard = document.getElementById("agentTargetBonusBox");
+    var setTxt = function(id, val) {
+      var el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    if (agBonusInfo) {
+      var prodLabel = (agBonusInfo.bonus.product1 || "Zote") + (agBonusInfo.bonus.product2 ? " + " + agBonusInfo.bonus.product2 : "");
+      setTxt("ag_tb_item_name", prodLabel);
+      setTxt("ag_tb_target_qty", String(agBonusInfo.targetQty));
+      setTxt("ag_tb_reached_qty", String(agBonusInfo.reachedQty));
+      setTxt("ag_tb_rem_qty", String(agBonusInfo.remQty));
+      setTxt("ag_tb_bonus_amt", "TZS " + (typeof money === "function" ? money(agBonusInfo.bonus.amount || 0) : Number(agBonusInfo.bonus.amount || 0).toLocaleString()));
+      if (agCard) agCard.classList.toggle("target-reached-green", agBonusInfo.reached);
+    }
+  }
 
         var lockedBadge = document.getElementById("hq_locked_accounts_badge");
         if (lockedBadge) lockedBadge.textContent = String((state.lockedAccounts || []).length);
