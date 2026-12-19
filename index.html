@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI -->
+    <!-- MFUMO WA NJE WA DUKA (KURASA 3) — ANZA HAPA -->
 <div id="shopScanPortalModal">
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
     <!-- UKURASA 1 WA DUKA -->
@@ -2296,8 +2296,13 @@
         <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopRightPage2" aria-label="Nenda ukurasa wa pili">&#8594;</button>
       </div>
 
-      <div id="sh_hq_receipt_alert_banner" style="display:none; background:#fef2f2; border:2px solid #dc2626; color:#991b1b; padding:10px 12px; border-radius:8px; margin-bottom:8px; font-size:12.5px; font-weight:bold;">
-        ⚠️ HQ imedai risiti ya leo (<span id="sh_receipt_demand_date_lbl">-</span>). Tuma risiti sahihi ili hesabu ziweze kuthibitishwa.
+      <div id="sh_live_alerts_stack" style="display:flex; flex-direction:column; gap:6px; margin-bottom:8px;">
+        <div id="sh_receipt_reminder_banner" style="display:none; background:#fef2f2; border:2px solid #dc2626; color:#991b1b; padding:9px 12px; border-radius:8px; font-size:12.5px; font-weight:bold;">
+          ⚠️ Tahadhari: HQ imedai risiti ya tarehe <span id="sh_receipt_reminder_date">-</span>. Tafadhali tuma risiti kwenye jedwali la tuma risiti.
+        </div>
+        <div id="sh_low_stock_reminder_banner" style="display:none; background:#fffbeb; border:2px solid #d97706; color:#92400e; padding:9px 12px; border-radius:8px; font-size:12.5px; font-weight:bold;">
+          📦 Tahadhari ya Stock (&lt; 5 pc): <span id="sh_low_stock_items_txt">-</span>
+        </div>
       </div>
 
       <div id="shopOuterTargetGreenCard" class="img-style-target-card active">
@@ -2509,31 +2514,12 @@
   </div>
 </div>
 
-<!-- HQ: Kadi ya Thibitisha Hesabu yenye "Dai Risti" juu kulia ndani ya jedwali -->
-<div id="hqApproveShiftCard" class="card" style="background:#ecfdf5; border:2px solid #059669; margin-top:4px; min-height:125px;">
-  <div class="box-head" style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-    <b style="color:#065f46; font-size:14px;">Faida ya Duka &amp; Hesabu Zinazosubiri Kuthibitishwa</b>
-    <button
-      type="button"
-      id="hq_dai_risti_btn"
-      data-act="hqDaiRisti"
-      onclick="window.hqDaiRisti('MOSHI-MJINI')"
-      style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap; flex-shrink:0;"
-    >
-      Dai Risti
-    </button>
-  </div>
-  <div id="hq_pending_shifts_box" style="margin-top:8px;"></div>
-</div>
-
 <script>
 (function () {
-  const SH_RECEIPT_PRINTS_KEY = "tf_shop_receipt_prints_v1";
-  const SH_TARGET_CHANGES_KEY = "tf_shop_target_changes_v1";
-  const SH_HQ_RECEIPT_QUEUE_KEY = "tf_hq_receipt_requests_v1";
-  const SH_LAST_MIDNIGHT_RESET_KEY = "tf_shop_midnight_reset_v1";
   const DEMAND_KEY = "tf_hq_dai_risti_state_v1";
-  const WARN_SEEN_KEY = "tf_shop_warning_seen_date_v1";
+  const TARGET_CHANGES_KEY = "tf_shop_target_changes_v1";
+  const RECEIPT_PRINTS_KEY = "tf_shop_receipt_prints_v1";
+  const MIDNIGHT_RESET_KEY = "tf_shop_midnight_reset_v1";
   const CHANNEL_NAME = "tf_pos_live_sync_v1";
   const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
 
@@ -2557,7 +2543,7 @@
     return String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
   }
 
-  // Zuia ufutaji wa historia, stock, mauzo na ripoti milele
+  // Ulinzi wa kuzuia kufuta historia, stock, mauzo na ripoti milele
   const _origRemoveItem = localStorage.removeItem.bind(localStorage);
   localStorage.removeItem = function (k) {
     if (/stock|sales|history|report|closed_shifts|pos_live_state/i.test(String(k))) {
@@ -2572,19 +2558,6 @@
     if (typeof window.renderAllPortals === "function") window.renderAllPortals();
   }
 
-  // Futa nakala za "Dai Risti" zilizo nje ya jedwali la HQ au ndani ya mfumo wa duka
-  function cleanDuplicateDaiRistiButtons() {
-    const insideCard = document.querySelector("#hq_pending_shifts_box")?.closest(".card") || document.getElementById("hqApproveShiftCard");
-    const allBtns = Array.from(document.querySelectorAll('#hq_dai_risti_btn, [data-act="hqDaiRisti"]'));
-    allBtns.forEach((btn) => {
-      const inShopPortal = !!btn.closest("#shopScanPortalModal");
-      const inTargetHqCard = insideCard ? insideCard.contains(btn) : false;
-      if (inShopPortal || !inTargetHqCard) {
-        btn.remove();
-      }
-    });
-  }
-
   function readDemand() {
     const stReq = window.state && window.state.hqReceiptDemand;
     if (stReq) return stReq;
@@ -2595,82 +2568,60 @@
     window.state = window.state || {};
     window.state.hqReceiptDemand = val;
     try { localStorage.setItem(DEMAND_KEY, JSON.stringify(val)); } catch {}
-    if (bc) bc.postMessage({ type: "HQ_DEMAND_UPDATE", demand: val });
+    if (bc) bc.postMessage({ type: "SH_RECEIPT_SYNC", demand: val });
     syncCloud();
   }
 
-  window.hqDaiRisti = function (shopName) {
-    const demand = {
-      shop: shopName || "MOSHI-MJINI",
-      date: todayISO(),
-      demanded: true,
-      fulfilled: false,
-      updatedAt: Date.now()
-    };
-    writeDemand(demand);
-    syncShopReceiptBanner();
-    alert("Dai Risti limetumwa kwa " + demand.shop + " (" + demand.date + ").");
-  };
-
-  window.shSubmitValidReceipt = function (payload) {
-    const d = readDemand();
-    const valid = payload && payload.date === todayISO() && Number(payload.amount) === Number(payload.todayTotal);
-    if (!valid) {
-      alert("Risiti au kiasi si sahihi kwa tarehe ya leo.");
-      return false;
-    }
-    const next = { ...(d || {}), date: todayISO(), demanded: false, fulfilled: true, updatedAt: Date.now() };
+  // Muuza duka akituma risiti kwenye #sh_tx_6555_card
+  window.shMarkDayReceiptSubmitted = function (dateStr) {
+    const d = readDemand() || {};
+    const targetDate = dateStr || todayISO();
+    const next = { ...d, date: targetDate, demanded: false, fulfilled: true, submittedDate: targetDate, updatedAt: Date.now() };
     writeDemand(next);
-    syncShopReceiptBanner();
-    return true;
+    window.shSyncReceiptAndStockAlerts();
   };
 
-  function syncShopReceiptBanner() {
-    const banner = document.getElementById("sh_hq_receipt_alert_banner");
-    const lbl = document.getElementById("sh_receipt_demand_date_lbl");
-    const demand = readDemand();
-    const active = !!(demand && demand.demanded && !demand.fulfilled);
-    if (banner) banner.style.display = active ? "block" : "none";
-    if (lbl) lbl.textContent = (demand && demand.date) || todayISO();
-  }
-
-  function runEntryWarningsOncePerDay() {
-    const demand = readDemand();
-    if (!(demand && demand.demanded && !demand.fulfilled)) return;
-
+  // Tahadhari ya risiti ya siku husika + stock < 5 pc
+  window.shSyncReceiptAndStockAlerts = function () {
     const today = todayISO();
-    const seenKey = `${WARN_SEEN_KEY}_${today}`;
-    if (localStorage.getItem(seenKey) === "done") return;
-
-    alert("⚠️ Onyo: HQ inadai utume risiti sahihi ya tarehe " + (demand.date || today) + ".");
     const st = window.state || {};
-    const outOfStock = (st.phonesStock || [])
-      .filter((p) => Number(p.qty || 0) <= 0)
-      .map((p) => p.name || p.model)
-      .filter(Boolean);
+    const demand = readDemand();
 
-    alert(
-      outOfStock.length
-        ? "📦 Bidhaa zilizoisha dukani:\n- " + outOfStock.join("\n- ")
-        : "📦 Hakuna bidhaa zilizoisha dukani kwa sasa."
-    );
-    localStorage.setItem(seenKey, "done");
-  }
+    const txCard = document.getElementById("sh_tx_6555_card");
+    const submittedToday =
+      (demand && demand.fulfilled && demand.submittedDate === today) ||
+      (st.shopSubmittedReceiptDate === today) ||
+      (txCard && new RegExp(today).test(txCard.textContent || "") && /imetumwa|sent|approved|sahihi/i.test(txCard.textContent || ""));
 
-  // Futa mauzo ya leo kila siku saa 6:00 usiku (00:00) bila kugusa historia ya milele
-  function checkMidnightReset() {
-    const now = new Date();
-    const today = todayISO();
-    const lastReset = localStorage.getItem(SH_LAST_MIDNIGHT_RESET_KEY);
-    const st = window.state || (window.state = {});
-    const salesDate = st.shopTodaySalesDate || today;
-    if (salesDate !== today || (now.getHours() === 0 && lastReset !== today)) {
-      st.shopTodaySales = [];
-      st.shopTodaySalesDate = today;
-      localStorage.setItem(SH_LAST_MIDNIGHT_RESET_KEY, today);
-      syncCloud();
+    const recBanner = document.getElementById("sh_receipt_reminder_banner");
+    const recDate = document.getElementById("sh_receipt_reminder_date");
+    const shouldRemindReceipt = !!(demand && demand.demanded && (demand.date || today) === today && !submittedToday);
+
+    if (recBanner) recBanner.style.display = shouldRemindReceipt ? "block" : "none";
+    if (recDate) recDate.textContent = (demand && demand.date) || today;
+
+    const lowItems = [];
+    const pools = [
+      ...(Array.isArray(st.phonesStock) ? st.phonesStock : []),
+      ...(Array.isArray(st.accessoriesStock) ? st.accessoriesStock : [])
+    ];
+    pools.forEach((item) => {
+      const qty = Number(item && (item.qty ?? item.stock ?? 0));
+      const name = item && (item.name || item.model || item.title);
+      if (name && qty > 0 && qty < 5) lowItems.push(`${name} (${qty} pc)`);
+    });
+
+    const lowBanner = document.getElementById("sh_low_stock_reminder_banner");
+    const lowTxt = document.getElementById("sh_low_stock_items_txt");
+    if (lowBanner && lowTxt) {
+      if (lowItems.length > 0) {
+        lowTxt.textContent = lowItems.join(", ");
+        lowBanner.style.display = "block";
+      } else {
+        lowBanner.style.display = "none";
+      }
     }
-  }
+  };
 
   // Target & Bonus: bidhaa iliyoandikiwa pekee ndiyo inajihesabu
   window.shRecalculateTargetFromSales = function (soldItemName, soldQty) {
@@ -2683,7 +2634,6 @@
     if (!targetKey || soldKey !== targetKey) {
       return { countedInTarget: false, reachedQty: Number(t.reachedQty || 0) };
     }
-
     t.reachedQty = Number(t.reachedQty || 0) + qty;
     syncCloud();
     window.shUpdateTargetAndBonusUI();
@@ -2750,13 +2700,13 @@
 
   window.hqChangeShopTargetLimited = function (newItemName, newQty, newBonusAmt) {
     const mKey = monthKey();
-    const map = JSON.parse(localStorage.getItem(SH_TARGET_CHANGES_KEY) || "{}");
+    const map = JSON.parse(localStorage.getItem(TARGET_CHANGES_KEY) || "{}");
     if (Number(map[mKey] || 0) >= 3) {
       alert("Kikomo kimefika: Unaweza kubadilisha target na aina ya bidhaa mara 3 tu kwa mwezi.");
       return false;
     }
     map[mKey] = Number(map[mKey] || 0) + 1;
-    localStorage.setItem(SH_TARGET_CHANGES_KEY, JSON.stringify(map));
+    localStorage.setItem(TARGET_CHANGES_KEY, JSON.stringify(map));
 
     window.state = window.state || {};
     window.state.shopTarget = {
@@ -2771,7 +2721,6 @@
     return true;
   };
 
-  // Chagua aina ya simu + bei elekezi automatik
   window.shPopulatePhoneSelect = function () {
     const sel = document.getElementById("sh_left_phone_select");
     if (!sel) return;
@@ -2796,7 +2745,17 @@
     }
   });
 
-  // Uza simu
+  window.shPrintReceiptWithLimit = function (saleId) {
+    const map = JSON.parse(localStorage.getItem(RECEIPT_PRINTS_KEY) || "{}");
+    const rec = map[saleId] || { count: 0, firstTs: Date.now() };
+    if ((Date.now() - rec.firstTs) / 3600000 > 24) return alert("Muda wa saa 24 wa kuprint risiti umepita.");
+    if (rec.count >= 2) return alert("Umeshaprint risiti hii mara 2.");
+    rec.count += 1;
+    map[saleId] = rec;
+    localStorage.setItem(RECEIPT_PRINTS_KEY, JSON.stringify(map));
+    window.print();
+  };
+
   window.shSellLeftItem = function () {
     const sel = document.getElementById("sh_left_phone_select");
     const itemName = sel ? sel.value : "";
@@ -2841,7 +2800,6 @@
     if (issueReceipt) window.shPrintReceiptWithLimit(sale.id);
   };
 
-  // Funga hesabu & tuma HQ
   window.shCloseShiftAndSendHQ = function () {
     const extraName = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
     const extraAmt = Number(document.getElementById("sh_extra_income_inp")?.value || 0);
@@ -2874,47 +2832,6 @@
     alert("Hesabu zimetumwa HQ. Mauzo ya leo yamefutwa kusubiri kesho.");
   };
 
-  // HQ ku-approve (inakataa ikiwa Dai Risti ipo wazi na haijajibiwa)
-  window.hqApproveShiftSafe = function (entryId) {
-    const demand = readDemand();
-    if (demand && demand.demanded && !demand.fulfilled) {
-      alert("Imekataliwa ku-approve: Muuza duka bado hajatuma risiti sahihi ya " + (demand.date || todayISO()) + ".");
-      return false;
-    }
-    const st = window.state || {};
-    st.hqPendingApprovals = st.hqPendingApprovals || [];
-    const idx = st.hqPendingApprovals.findIndex((s) => s.id === entryId);
-    if (idx === -1) return false;
-    const [approved] = st.hqPendingApprovals.splice(idx, 1);
-    approved.status = "approved";
-    approved.approvedDate = todayISO();
-    st.shopClosedHistory = st.shopClosedHistory || [];
-    st.shopClosedHistory.push(approved);
-    syncCloud();
-    window.shRenderAllShopViews();
-    return true;
-  };
-  window.hqApproveShiftSale = window.hqApproveShiftSafe;
-
-  // Print risiti mara 2 tu ndani ya saa 24
-  window.shPrintReceiptWithLimit = function (saleId) {
-    const map = JSON.parse(localStorage.getItem(SH_RECEIPT_PRINTS_KEY) || "{}");
-    const rec = map[saleId] || { count: 0, firstTs: Date.now() };
-    if ((Date.now() - rec.firstTs) / 3600000 > 24) return alert("Muda wa saa 24 wa kuprint risiti umepita.");
-    if (rec.count >= 2) return alert("Umeshaprint risiti hii mara 2.");
-    rec.count += 1;
-    map[saleId] = rec;
-    localStorage.setItem(SH_RECEIPT_PRINTS_KEY, JSON.stringify(map));
-    window.print();
-  };
-
-  window.shRequestTodayReceiptFromHQ = function (shopId) {
-    const q = JSON.parse(localStorage.getItem(SH_HQ_RECEIPT_QUEUE_KEY) || "[]");
-    q.push({ id: "RQ-" + Date.now(), shopId, date: todayISO(), status: "requested" });
-    localStorage.setItem(SH_HQ_RECEIPT_QUEUE_KEY, JSON.stringify(q));
-    window.hqDaiRisti(shopId);
-  };
-
   window.shCheckShiftSendBtnState = function () {
     const nameVal = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
     const amtRaw = document.getElementById("sh_extra_income_inp")?.value;
@@ -2941,10 +2858,23 @@
     if (act === "shCloseShiftAndSendHQ") window.shCloseShiftAndSendHQ();
   });
 
+  function checkMidnightReset() {
+    const now = new Date();
+    const today = todayISO();
+    const lastReset = localStorage.getItem(MIDNIGHT_RESET_KEY);
+    const st = window.state || (window.state = {});
+    const salesDate = st.shopTodaySalesDate || today;
+    if (salesDate !== today || (now.getHours() === 0 && lastReset !== today)) {
+      st.shopTodaySales = [];
+      st.shopTodaySalesDate = today;
+      localStorage.setItem(MIDNIGHT_RESET_KEY, today);
+      syncCloud();
+    }
+  }
+
   window.shRenderAllShopViews = function () {
     checkMidnightReset();
-    cleanDuplicateDaiRistiButtons();
-    syncShopReceiptBanner();
+    window.shSyncReceiptAndStockAlerts();
     const st = window.state || {};
     const today = todayISO();
     const dateLbl = document.getElementById("sh_today_sold_date_lbl");
@@ -2987,7 +2917,6 @@
     }
   };
 
-  // Linda Bonus dhidi ya uandishi wa nje (MutationObserver) + Live sync
   const bonusEl = document.getElementById("sh_bonus_box_val");
   function enforceBonus() {
     if (!bonusEl) return;
@@ -3000,55 +2929,30 @@
     new MutationObserver(enforceBonus).observe(bonusEl, { childList: true, characterData: true, subtree: true });
   }
 
-  ["renderAllPortals", "renderAll"].forEach((fnName) => {
-    const orig = window[fnName];
-    if (typeof orig === "function" && !orig._tfUnifiedGuard) {
-      const wrapped = function (...args) {
-        const res = orig.apply(this, args);
-        window.shUpdateTargetAndBonusUI();
-        enforceBonus();
-        syncShopReceiptBanner();
-        cleanDuplicateDaiRistiButtons();
-        return res;
-      };
-      wrapped._tfUnifiedGuard = true;
-      window[fnName] = wrapped;
-    }
-  });
-
   if (bc) {
     bc.onmessage = function (ev) {
-      if (ev.data && ev.data.type === "HQ_DEMAND_UPDATE") {
+      if (ev.data && ev.data.type === "SH_RECEIPT_SYNC") {
         window.state = window.state || {};
         window.state.hqReceiptDemand = ev.data.demand;
-        syncShopReceiptBanner();
-        runEntryWarningsOncePerDay();
+        window.shSyncReceiptAndStockAlerts();
       }
     };
   }
 
   window.addEventListener("storage", function (e) {
-    if (e.key === DEMAND_KEY) {
-      syncShopReceiptBanner();
-      runEntryWarningsOncePerDay();
+    if (e.key === DEMAND_KEY || /pos_live_state/i.test(String(e.key))) {
+      window.shSyncReceiptAndStockAlerts();
     }
-  });
-
-  new MutationObserver(cleanDuplicateDaiRistiButtons).observe(document.body, {
-    childList: true,
-    subtree: true
   });
 
   document.addEventListener("DOMContentLoaded", function () {
     checkMidnightReset();
-    cleanDuplicateDaiRistiButtons();
     window.shPopulatePhoneSelect();
     window.shUpdateTargetAndBonusUI();
     enforceBonus();
-    syncShopReceiptBanner();
+    window.shSyncReceiptAndStockAlerts();
     window.shRenderAllShopViews();
     window.shCheckShiftSendBtnState();
-    runEntryWarningsOncePerDay();
   });
 })();
 </script>
