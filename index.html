@@ -5588,383 +5588,341 @@
         }
       }
 
-            /* KUSOMANA LIVE BILA VIZUIZI VYOVYOTE NDANI YA MFUMO */
-      var sbClient = null;
-      var pendingPushQueued = false;
-      var realtimeChannelRef = null;
-      var liveSyncPushTimer = null;
-      var MASTER_LIVE_DOC_ID = "ton_phone_accessories_master_live";
-      var TF_BRIDGE_STATE_KEY = "tf_pos_live_state_v1";
-      var __tfLastRemoteUpdatedAt = "";
-      var __tfLastPushFingerprint = "";
+      /* KUSOMANA LIVE BILA VIZUIZI VYOVYOTE NDANI YA MFUMO */
+var sbClient = null;
+var pendingPushQueued = false;
+var realtimeChannelRef = null;
+var liveSyncPushTimer = null;
+var MASTER_LIVE_DOC_ID = "ton_phone_accessories_master_live";
+var TF_BRIDGE_KEY = "tf_pos_live_state_v1";
 
-      try {
-        if (window.supabase && typeof window.supabase.createClient === "function") {
-          sbClient = window.supabase.createClient(SB_URL, SB_KEY, {
-            auth: { persistSession: false, autoRefreshToken: false },
-            realtime: { params: { eventsPerSecond: 10 } }
-          });
-        }
-      } catch (e) { sbClient = null; }
+try {
+  if (window.supabase && typeof window.supabase.createClient === "function") {
+    sbClient = window.supabase.createClient(SB_URL, SB_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      realtime: { params: { eventsPerSecond: 10 } }
+    });
+  }
+} catch (e) { sbClient = null; }
 
-      var liveBroadcast = null;
-      try {
-        if (typeof BroadcastChannel !== "undefined") {
-          liveBroadcast = new BroadcastChannel(SYNC_CHANNEL_NAME);
-          liveBroadcast.onmessage = function(ev) {
-            if (ev && ev.data && ev.data.sender !== DEVICE_NODE_ID && ev.data.payload) {
-              applyIncomingFullState(ev.data.payload, false);
-            }
-          };
-        }
-      } catch (e) { liveBroadcast = null; }
-
-      function parseSyncTimeMs(item) {
-        if (!item || typeof item !== "object") return 0;
-        var raw = item.updated_at || item.approved_at || item.harvested_at || item.deleted_at || item.created_at || "";
-        var ms = Date.parse(String(raw));
-        return isNaN(ms) ? 0 : ms;
+var liveBroadcast = null;
+try {
+  if (typeof BroadcastChannel !== "undefined") {
+    liveBroadcast = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    liveBroadcast.onmessage = function(ev) {
+      if (ev && ev.data && ev.data.sender !== DEVICE_NODE_ID && ev.data.payload) {
+        applyIncomingFullState(ev.data.payload, false);
       }
+    };
+  }
+} catch (e) { liveBroadcast = null; }
 
-      function mergeCollectionsById(localArr, remoteArr) {
-        var map = {};
-        var noIdSeen = {};
-        var noIdItems = [];
+function parseSyncTimeMs(item) {
+  if (!item || typeof item !== "object") return 0;
+  var raw = item.updated_at || item.approved_at || item.harvested_at || item.deleted_at || item.created_at || "";
+  var ms = Date.parse(String(raw));
+  return isNaN(ms) ? 0 : ms;
+}
 
-        (remoteArr || []).forEach(function(item) {
-          if (!item || typeof item !== "object") return;
-          if (item.id) {
-            map[String(item.id)] = item;
-          } else {
-            var rKey = JSON.stringify(item);
-            if (!noIdSeen[rKey]) { noIdSeen[rKey] = true; noIdItems.push(item); }
-          }
-        });
+function mergeCollectionsById(localArr, remoteArr) {
+  var map = {};
+  var noIdSeen = {};
+  var noIdItems = [];
 
-        (localArr || []).forEach(function(item) {
-          if (!item || typeof item !== "object") return;
-          if (item.id) {
-            var key = String(item.id);
-            if (!map[key]) {
-              map[key] = item;
-            } else {
-              var rMs = parseSyncTimeMs(map[key]);
-              var lMs = parseSyncTimeMs(item);
-              if (lMs >= rMs) {
-                map[key] = Object.assign({}, map[key], item);
-              }
-            }
-          } else {
-            var lKey = JSON.stringify(item);
-            if (!noIdSeen[lKey]) { noIdSeen[lKey] = true; noIdItems.push(item); }
-          }
-        });
+  (remoteArr || []).forEach(function(item) {
+    if (!item || typeof item !== "object") return;
+    if (item.id) {
+      map[String(item.id)] = item;
+    } else {
+      var rKey = JSON.stringify(item);
+      if (!noIdSeen[rKey]) { noIdSeen[rKey] = true; noIdItems.push(item); }
+    }
+  });
 
-        var merged = Object.keys(map).map(function(k) { return map[k]; });
-        return merged.concat(noIdItems);
-      }
-
-      function syncIncomingTargetBonusAndStockToPortals(src) {
-        if (!src || typeof src !== "object") return;
-        try {
-          window.HQ_STATE = state;
-          window.hqState = state;
-
-          var targetObj = src.target || src.productTarget || (src.settings && src.settings.target) || {};
-          var bonusObj = src.bonusConfig || (src.settings && src.settings.bonusConfig) || {};
-          var itemName = targetObj.itemName || targetObj.name || src.targetItem || bonusObj.itemName || "Zote";
-          var targetQty = targetObj.qty !== undefined ? targetObj.qty : (targetObj.targetQty !== undefined ? targetObj.targetQty : (src.targetQty || 0));
-          var bonusAmt = targetObj.bonusAmt !== undefined ? targetObj.bonusAmt : (targetObj.bonus !== undefined ? targetObj.bonus : (bonusObj.amount || src.bonusAmt || 0));
-
-          var bridgeRaw = localStorage.getItem(TF_BRIDGE_STATE_KEY) || "{}";
-          var bridge = {};
-          try { bridge = JSON.parse(bridgeRaw) || {}; } catch (e) { bridge = {}; }
-
-          bridge.target = {
-            itemName: String(itemName || "Zote"),
-            qty: Number(targetQty || 0),
-            bonusAmt: Number(bonusAmt || 0)
-          };
-
-          if (Array.isArray(src.stock)) {
-            bridge.stock = src.stock.map(function(s) {
-              return {
-                name: s.name || s.itemName || "",
-                code: s.code || s.barcode || "",
-                price: Number(s.price || s.guidePrice || s.sellPrice || 0),
-                initQty: Number(s.initQty !== undefined ? s.initQty : (s.qty || 0)),
-                soldQty: Number(s.soldQty || 0),
-                type: s.type || "phone"
-              };
-            });
-          }
-
-          if (Array.isArray(src.directBonuses)) {
-            var shopSum = 0;
-            var agentSum = 0;
-            src.directBonuses.forEach(function(b) {
-              if (!b) return;
-              var amt = Number(b.amount || b.bonus || 0);
-              var role = String(b.role || b.recipient || b.targetRole || "").toLowerCase();
-              if (role.indexOf("shop") !== -1 || role.indexOf("duka") !== -1) shopSum += amt;
-              if (role.indexOf("agent") !== -1 || role.indexOf("wakala") !== -1) agentSum += amt;
-            });
-            bridge.shopBonus = shopSum;
-            bridge.agentBonus = agentSum;
-          }
-
-          bridge.directBonuses = Array.isArray(src.directBonuses) ? src.directBonuses : (bridge.directBonuses || []);
-          bridge.hqCommLedger = Array.isArray(src.hqCommLedger) ? src.hqCommLedger : (bridge.hqCommLedger || []);
-          bridge.profitSummary = src.profitSummary || src.profits || bridge.profitSummary || null;
-          bridge.updated_at = new Date().toISOString();
-
-          localStorage.setItem(TF_BRIDGE_STATE_KEY, JSON.stringify(bridge));
-
-          if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
-            window.tfPushTargetAndBonusFromHQ({
-              itemName: bridge.target.itemName,
-              targetQty: bridge.target.qty,
-              bonusAmt: bridge.target.bonusAmt,
-              directBonus: 0,
-              recipient: "all"
-            });
-          }
-          if (typeof window.renderAllPortals === "function") {
-            window.renderAllPortals();
-          }
-        } catch (e) {}
-      }
-
-      function applyIncomingFullState(incoming, shouldSaveLocal) {
-        if (!incoming || typeof incoming !== "object") return;
-        if (isPullingRemote) return;
-        isPullingRemote = true;
-        try {
-          var arrayKeys = [
-            "branches", "staff", "suppliers", "admins", "stock", "sales",
-            "transactions", "agentSubmissions", "shopShiftClosures", "hqCommLedger",
-            "directBonuses", "bonusClaims", "monthlyHarvestClaims", "orders",
-            "adminAgentRequests", "lockedAccounts", "deletedEntitiesLog",
-            "vaultNotes", "customPhoneCatalog"
-          ];
-          arrayKeys.forEach(function(k) {
-            if (Array.isArray(incoming[k])) {
-              state[k] = mergeCollectionsById(state[k] || [], incoming[k]);
-            }
-          });
-
-          if (incoming.target && typeof incoming.target === "object") {
-            state.target = Object.assign({}, state.target || {}, incoming.target);
-          }
-          if (incoming.bonusConfig && typeof incoming.bonusConfig === "object") {
-            state.bonusConfig = Object.assign({}, state.bonusConfig || {}, incoming.bonusConfig);
-          }
-          if (incoming.outerPromo && typeof incoming.outerPromo === "object") {
-            if (incoming.outerPromo.imgUrl !== undefined) {
-              state.outerPromo = Object.assign({}, state.outerPromo || {}, incoming.outerPromo);
-            }
-          }
-          if (incoming.settings && typeof incoming.settings === "object") {
-            var localSettingsMs = Date.parse(String((state.settings && state.settings.lastUpdated) || "")) || 0;
-            var remoteSettingsMs = Date.parse(String(incoming.settings.lastUpdated || "")) || 0;
-            if (remoteSettingsMs >= localSettingsMs) {
-              state.settings = Object.assign({}, state.settings, incoming.settings);
-            }
-          }
-
-          if (typeof syncAllNumbersToUnlimitedVault === "function") {
-            syncAllNumbersToUnlimitedVault();
-          }
-          if (shouldSaveLocal && typeof writeMem === "function") {
-            writeMem(STORE_KEY, JSON.stringify(state));
-          }
-          if (typeof renderAll === "function") renderAll();
-          if (typeof renderOuterHqPromoBanner === "function") renderOuterHqPromoBanner();
-          syncIncomingTargetBonusAndStockToPortals(Object.assign({}, state, incoming));
-        } catch (e) {
-          /* Linda mfumo usisimame */
-        } finally {
-          isPullingRemote = false;
+  (localArr || []).forEach(function(item) {
+    if (!item || typeof item !== "object") return;
+    if (item.id) {
+      var key = String(item.id);
+      if (!map[key]) {
+        map[key] = item;
+      } else {
+        var rMs = parseSyncTimeMs(map[key]);
+        var lMs = parseSyncTimeMs(item);
+        if (lMs >= rMs) {
+          map[key] = Object.assign({}, map[key], item);
         }
       }
+    } else {
+      var lKey = JSON.stringify(item);
+      if (!noIdSeen[lKey]) { noIdSeen[lKey] = true; noIdItems.push(item); }
+    }
+  });
 
-      function executeSupabaseUpsertLive() {
-        if (!sbClient) {
-          isPushingRemote = false;
-          pendingPushQueued = false;
-          return;
-        }
-        isPushingRemote = true;
-        pendingPushQueued = false;
-        var nowIso = new Date().toISOString();
-        if (!state.settings) state.settings = {};
-        state.settings.lastUpdated = nowIso;
+  var merged = Object.keys(map).map(function(k) { return map[k]; });
+  return merged.concat(noIdItems);
+}
 
-        try {
-          var payloadCopy = Object.assign({}, state);
-          __tfLastPushFingerprint = JSON.stringify({
-            target: payloadCopy.target || null,
-            bonusCount: (payloadCopy.directBonuses || []).length,
-            stockCount: (payloadCopy.stock || []).length,
-            commCount: (payloadCopy.hqCommLedger || []).length
-          });
+function syncHqBonusAndTargetToAllRoles(src) {
+  if (!src || typeof src !== "object") return;
+  try {
+    window.HQ_STATE = state;
+    window.hqState = state;
 
-          sbClient
-            .from("pos_live_state")
-            .upsert({
-              id: MASTER_LIVE_DOC_ID,
-              payload: payloadCopy,
-              updated_at: nowIso
-            }, { onConflict: "id" })
-            .then(function() {
-              isPushingRemote = false;
-              if (pendingPushQueued) {
-                executeSupabaseUpsertLive();
-              }
-            }, function() {
-              isPushingRemote = false;
-              if (pendingPushQueued) {
-                setTimeout(executeSupabaseUpsertLive, 1200);
-              }
-            });
-        } catch (e) {
-          isPushingRemote = false;
-        }
+    var t = src.target || src.productTarget || (src.settings && src.settings.target) || {};
+    var bCfg = src.bonusConfig || (src.settings && src.settings.bonusConfig) || {};
+    var itemName = String(t.itemName || t.name || src.targetItem || bCfg.itemName || "Zote");
+    var targetQty = Number(t.qty !== undefined ? t.qty : (t.targetQty !== undefined ? t.targetQty : (src.targetQty || 0)));
+    var bonusAmt = Number(t.bonusAmt !== undefined ? t.bonusAmt : (t.bonus !== undefined ? t.bonus : (bCfg.amount || src.bonusAmt || 0)));
+
+    var shopBonus = 0;
+    var agentBonus = 0;
+    if (Array.isArray(src.directBonuses)) {
+      src.directBonuses.forEach(function(entry) {
+        if (!entry) return;
+        var amt = Number(entry.amount || entry.bonus || 0);
+        var role = String(entry.role || entry.recipient || entry.targetRole || entry.type || "").toLowerCase();
+        if (role.indexOf("shop") !== -1 || role.indexOf("duka") !== -1) shopBonus += amt;
+        if (role.indexOf("agent") !== -1 || role.indexOf("wakala") !== -1) agentBonus += amt;
+      });
+    }
+
+    var bridge = {};
+    try { bridge = JSON.parse(localStorage.getItem(TF_BRIDGE_KEY) || "{}") || {}; } catch (e) { bridge = {}; }
+    bridge.target = { itemName: itemName, qty: targetQty, bonusAmt: bonusAmt };
+    bridge.shopBonus = shopBonus;
+    bridge.agentBonus = agentBonus;
+    bridge.directBonuses = Array.isArray(src.directBonuses) ? src.directBonuses : (bridge.directBonuses || []);
+    bridge.stock = Array.isArray(src.stock) ? src.stock : (bridge.stock || []);
+    bridge.hqCommLedger = Array.isArray(src.hqCommLedger) ? src.hqCommLedger : (bridge.hqCommLedger || []);
+    bridge.updated_at = new Date().toISOString();
+    try { localStorage.setItem(TF_BRIDGE_KEY, JSON.stringify(bridge)); } catch (e) {}
+
+    if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
+      window.tfPushTargetAndBonusFromHQ({
+        itemName: itemName,
+        targetQty: targetQty,
+        bonusAmt: bonusAmt,
+        directBonus: 0,
+        recipient: "all"
+      });
+    }
+    if (typeof window.renderAllPortals === "function") {
+      window.renderAllPortals();
+    }
+  } catch (e) {}
+}
+
+function applyIncomingFullState(incoming, shouldSaveLocal) {
+  if (!incoming || typeof incoming !== "object") return;
+  if (isPullingRemote) return;
+  isPullingRemote = true;
+  try {
+    var arrayKeys = [
+      "branches", "staff", "suppliers", "admins", "stock", "sales",
+      "transactions", "agentSubmissions", "shopShiftClosures", "hqCommLedger",
+      "directBonuses", "bonusClaims", "monthlyHarvestClaims", "orders",
+      "adminAgentRequests", "lockedAccounts", "deletedEntitiesLog",
+      "vaultNotes", "customPhoneCatalog"
+    ];
+    arrayKeys.forEach(function(k) {
+      if (Array.isArray(incoming[k])) {
+        state[k] = mergeCollectionsById(state[k] || [], incoming[k]);
       }
+    });
+    if (incoming.target && typeof incoming.target === "object") {
+      state.target = Object.assign({}, state.target || {}, incoming.target);
+    }
+    if (incoming.bonusConfig && typeof incoming.bonusConfig === "object") {
+      state.bonusConfig = Object.assign({}, state.bonusConfig || {}, incoming.bonusConfig);
+    }
+    if (incoming.outerPromo && typeof incoming.outerPromo === "object") {
+      if (incoming.outerPromo.imgUrl !== undefined) {
+        state.outerPromo = Object.assign({}, state.outerPromo || {}, incoming.outerPromo);
+      }
+    }
+    if (incoming.settings && typeof incoming.settings === "object") {
+      var localSettingsMs = Date.parse(String((state.settings && state.settings.lastUpdated) || "")) || 0;
+      var remoteSettingsMs = Date.parse(String(incoming.settings.lastUpdated || "")) || 0;
+      if (remoteSettingsMs >= localSettingsMs) {
+        state.settings = Object.assign({}, state.settings, incoming.settings);
+      }
+    }
+    if (typeof syncAllNumbersToUnlimitedVault === "function") {
+      syncAllNumbersToUnlimitedVault();
+    }
+    if (shouldSaveLocal && typeof writeMem === "function") {
+      writeMem(STORE_KEY, JSON.stringify(state));
+    }
+    if (typeof renderAll === "function") renderAll();
+    if (typeof renderOuterHqPromoBanner === "function") renderOuterHqPromoBanner();
+    syncHqBonusAndTargetToAllRoles(Object.assign({}, state, incoming));
+  } catch (e) {
+    /* Linda mfumo usisimame */
+  } finally {
+    isPullingRemote = false;
+  }
+}
 
-      function pushStateToCloudLive() {
-        if (isPullingRemote) return;
-        if (!state.settings) state.settings = {};
-        state.settings.lastUpdated = new Date().toISOString();
+function executeSupabaseUpsertLive() {
+  if (!sbClient) {
+    isPushingRemote = false;
+    pendingPushQueued = false;
+    return;
+  }
+  isPushingRemote = true;
+  pendingPushQueued = false;
+  var nowIso = new Date().toISOString();
+  if (!state.settings) state.settings = {};
+  state.settings.lastUpdated = nowIso;
 
-        syncIncomingTargetBonusAndStockToPortals(state);
-
-        try {
-          if (liveBroadcast) {
-            liveBroadcast.postMessage({ sender: DEVICE_NODE_ID, payload: state });
-          }
-        } catch (e) {}
-
-        if (isPushingRemote) {
-          pendingPushQueued = true;
-          return;
-        }
-
-        if (liveSyncPushTimer) clearTimeout(liveSyncPushTimer);
-        liveSyncPushTimer = setTimeout(function() {
+  try {
+    sbClient
+      .from("pos_live_state")
+      .upsert({
+        id: MASTER_LIVE_DOC_ID,
+        payload: state,
+        updated_at: nowIso
+      }, { onConflict: "id" })
+      .then(function() {
+        isPushingRemote = false;
+        if (pendingPushQueued) {
           executeSupabaseUpsertLive();
-        }, 180);
-      }
-
-      function pullStateFromCloudLive() {
-        if (!sbClient || isPullingRemote) return;
-        try {
-          sbClient
-            .from("pos_live_state")
-            .select("payload, updated_at")
-            .eq("id", MASTER_LIVE_DOC_ID)
-            .maybeSingle()
-            .then(function(res) {
-              if (!res || res.error || !res.data || !res.data.payload) return;
-              var updatedAt = String(res.data.updated_at || "");
-              if (updatedAt && updatedAt === __tfLastRemoteUpdatedAt) return;
-              __tfLastRemoteUpdatedAt = updatedAt;
-              applyIncomingFullState(res.data.payload, true);
-            }, function() {});
-        } catch (e) {}
-      }
-
-      function setupSupabaseRealtimeChannel() {
-        if (!sbClient || typeof sbClient.channel !== "function") return;
-        try {
-          if (realtimeChannelRef && typeof sbClient.removeChannel === "function") {
-            sbClient.removeChannel(realtimeChannelRef);
-          }
-          realtimeChannelRef = sbClient
-            .channel("ton-pos-unrestricted-live-" + DEVICE_NODE_ID)
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "pos_live_state" },
-              function(payload) {
-                if (payload && payload.new && payload.new.payload) {
-                  var upd = String(payload.new.updated_at || "");
-                  if (upd) __tfLastRemoteUpdatedAt = upd;
-                  applyIncomingFullState(payload.new.payload, true);
-                }
-              }
-            )
-            .subscribe(function(status) {
-              if (status === "SUBSCRIBED") {
-                pullStateFromCloudLive();
-              } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-                setTimeout(setupSupabaseRealtimeChannel, 4000);
-              }
-            });
-        } catch (e) {}
-      }
-
-      function load() {
-        if (typeof loadVault === "function") loadVault();
-        try {
-          var raw = typeof readMem === "function" ? readMem(STORE_KEY) : null;
-          if (raw) {
-            var parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === "object") {
-              Object.keys(state).forEach(function(k) {
-                if (parsed[k] !== undefined) state[k] = parsed[k];
-              });
-            }
-          }
-        } catch (e) {}
-        var hqVault = typeof loadPermanentHqVault === "function" ? loadPermanentHqVault() : {};
-        if (!state.settings) state.settings = {};
-        state.settings.hqPhone = normalizePhone(state.settings.hqPhone || hqVault.phone || DEFAULT_HQ_PHONE);
-        state.settings.hqPass = String(state.settings.hqPass || hqVault.password || DEFAULT_HQ_PASS);
-        if (typeof syncAllNumbersToUnlimitedVault === "function") {
-          syncAllNumbersToUnlimitedVault();
         }
-        syncIncomingTargetBonusAndStockToPortals(state);
-      }
-
-      function save() {
-        if (!state.settings) state.settings = {};
-        state.settings.lastUpdated = new Date().toISOString();
-        if (typeof syncAllNumbersToUnlimitedVault === "function") {
-          syncAllNumbersToUnlimitedVault();
-        }
-        try {
-          if (typeof writeMem === "function") writeMem(STORE_KEY, JSON.stringify(state));
-        } catch (e) {}
-        pushStateToCloudLive();
-      }
-
-      /* Kusomana mara moja tab ikifunguka, mtandao ukirudi, au kifaa kikihifadhi */
-      window.addEventListener("storage", function(ev) {
-        if (!ev || !ev.newValue) return;
-        if (ev.key === STORE_KEY) {
-          try {
-            var parsed = JSON.parse(ev.newValue);
-            applyIncomingFullState(parsed, false);
-          } catch (e) {}
-        } else if (ev.key === TF_BRIDGE_STATE_KEY) {
-          if (typeof window.renderAllPortals === "function") {
-            try { window.renderAllPortals(); } catch (e) {}
-          }
+      }, function() {
+        isPushingRemote = false;
+        if (pendingPushQueued) {
+          setTimeout(executeSupabaseUpsertLive, 1200);
         }
       });
-      window.addEventListener("online", function() {
-        pullStateFromCloudLive();
-        if (pendingPushQueued) executeSupabaseUpsertLive();
-        setupSupabaseRealtimeChannel();
-      });
-      window.addEventListener("focus", function() {
-        pullStateFromCloudLive();
-      });
-      document.addEventListener("visibilitychange", function() {
-        if (document.visibilityState === "visible") {
+  } catch (e) {
+    isPushingRemote = false;
+  }
+}
+
+function pushStateToCloudLive() {
+  if (isPullingRemote) return;
+  if (!state.settings) state.settings = {};
+  state.settings.lastUpdated = new Date().toISOString();
+  syncHqBonusAndTargetToAllRoles(state);
+
+  try {
+    if (liveBroadcast) {
+      liveBroadcast.postMessage({ sender: DEVICE_NODE_ID, payload: state });
+    }
+  } catch (e) {}
+
+  if (isPushingRemote) {
+    pendingPushQueued = true;
+    return;
+  }
+
+  if (liveSyncPushTimer) clearTimeout(liveSyncPushTimer);
+  liveSyncPushTimer = setTimeout(function() {
+    executeSupabaseUpsertLive();
+  }, 180);
+}
+
+function pullStateFromCloudLive() {
+  if (!sbClient || isPullingRemote) return;
+  try {
+    sbClient
+      .from("pos_live_state")
+      .select("payload, updated_at")
+      .eq("id", MASTER_LIVE_DOC_ID)
+      .maybeSingle()
+      .then(function(res) {
+        if (res && res.data && res.data.payload) {
+          applyIncomingFullState(res.data.payload, true);
+        }
+      }, function() {});
+  } catch (e) {}
+}
+
+function setupSupabaseRealtimeChannel() {
+  if (!sbClient || typeof sbClient.channel !== "function") return;
+  try {
+    if (realtimeChannelRef && typeof sbClient.removeChannel === "function") {
+      sbClient.removeChannel(realtimeChannelRef);
+    }
+    realtimeChannelRef = sbClient
+      .channel("ton-pos-unrestricted-live-" + DEVICE_NODE_ID)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "pos_live_state" },
+        function(payload) {
+          if (payload && payload.new && payload.new.payload) {
+            applyIncomingFullState(payload.new.payload, true);
+          }
+        }
+      )
+      .subscribe(function(status) {
+        if (status === "SUBSCRIBED") {
           pullStateFromCloudLive();
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          setTimeout(setupSupabaseRealtimeChannel, 4000);
         }
       });
+  } catch (e) {}
+}
+
+function load() {
+  if (typeof loadVault === "function") loadVault();
+  try {
+    var raw = typeof readMem === "function" ? readMem(STORE_KEY) : null;
+    if (raw) {
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        Object.keys(state).forEach(function(k) {
+          if (parsed[k] !== undefined) state[k] = parsed[k];
+        });
+      }
+    }
+  } catch (e) {}
+  var hqVault = typeof loadPermanentHqVault === "function" ? loadPermanentHqVault() : {};
+  if (!state.settings) state.settings = {};
+  state.settings.hqPhone = normalizePhone(state.settings.hqPhone || hqVault.phone || DEFAULT_HQ_PHONE);
+  state.settings.hqPass = String(state.settings.hqPass || hqVault.password || DEFAULT_HQ_PASS);
+  if (typeof syncAllNumbersToUnlimitedVault === "function") {
+    syncAllNumbersToUnlimitedVault();
+  }
+  syncHqBonusAndTargetToAllRoles(state);
+}
+
+function save() {
+  if (!state.settings) state.settings = {};
+  state.settings.lastUpdated = new Date().toISOString();
+  if (typeof syncAllNumbersToUnlimitedVault === "function") {
+    syncAllNumbersToUnlimitedVault();
+  }
+  try {
+    if (typeof writeMem === "function") writeMem(STORE_KEY, JSON.stringify(state));
+  } catch (e) {}
+  pushStateToCloudLive();
+}
+
+window.addEventListener("storage", function(ev) {
+  if (ev && ev.key === STORE_KEY && ev.newValue) {
+    try {
+      var parsed = JSON.parse(ev.newValue);
+      applyIncomingFullState(parsed, false);
+    } catch (e) {}
+  } else if (ev && ev.key === TF_BRIDGE_KEY && typeof window.renderAllPortals === "function") {
+    try { window.renderAllPortals(); } catch (e) {}
+  }
+});
+window.addEventListener("online", function() {
+  pullStateFromCloudLive();
+  if (pendingPushQueued) executeSupabaseUpsertLive();
+  setupSupabaseRealtimeChannel();
+});
+window.addEventListener("focus", function() {
+  pullStateFromCloudLive();
+});
+document.addEventListener("visibilitychange", function() {
+  if (document.visibilityState === "visible") {
+    pullStateFromCloudLive();
+  }
+});
 
 
       
