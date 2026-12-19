@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI -->
+    <!-- MFUMO WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA (1-4) -->
 <div id="shopScanPortalModal">
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
     <!-- UKURASA 1 WA DUKA -->
@@ -2297,7 +2297,7 @@
       </div>
 
       <div id="sh_hq_receipt_alert_banner" style="display:none; background:#fef2f2; border:2px solid #dc2626; color:#991b1b; padding:10px 12px; border-radius:8px; margin-bottom:8px; font-size:12.5px; font-weight:bold;">
-        ⚠️ HQ inahitaji utume risiti/mwamala wa leo kabla ya kukamilisha uthibitisho!
+        ⚠️ HQ imedai risiti ya leo (<span id="sh_receipt_demand_date_lbl">-</span>). Tuma risiti sahihi ili hesabu ziweze kuthibitishwa.
       </div>
 
       <div id="shopOuterTargetGreenCard" class="img-style-target-card active">
@@ -2327,7 +2327,7 @@
         </div>
       </div>
 
-      <!-- UZA SIMU (Bila Scan, select ya simu, IMEI hiari, bei elekezi imefungwa) -->
+      <!-- UZA SIMU -->
       <div class="sm-phone-box" style="margin-bottom:10px;">
         <div class="box-head">
           <b style="color:#1e3a8a; font-size:14px;">Uza simu</b>
@@ -2395,11 +2395,6 @@
           <span class="elec-pcs-badge" style="background:#f3e8ff; color:#6b21a8;">Live HQ</span>
         </div>
         <div id="sh_tx_6555_card" class="tx-blank-white-card" style="margin-top:8px;"></div>
-        <div style="margin-top:8px; display:flex; justify-content:flex-end; gap:8px;">
-          <button type="button" id="sh_hq_send_receipt_req_btn" onclick="window.shRequestTodayReceiptFromHQ('MOSHI-MJINI')" style="background:#16a34a; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer;">
-            Tuma Risti ya Leo
-          </button>
-        </div>
       </div>
 
       <div class="card" style="background:#f8fafc; border:2px solid #1e3a8a;">
@@ -2410,7 +2405,7 @@
       </div>
     </div>
 
-    <!-- UKURASA 2 WA DUKA -->
+    <!-- UKURASA 2 WA DUKA (Fai Risti imeondolewa kwenye jedwali la funga hesabu) -->
     <div class="sm-two-pages-slide" id="shPageTwo">
       <div class="sm-page-top-arrow-row" style="justify-content:space-between;">
         <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopLeftPage1" aria-label="Rudi ukurasa wa kwanza">&#8592;</button>
@@ -2420,9 +2415,6 @@
       <div class="card" style="background:#ecfdf5; border:2px solid #059669; margin-top:4px; min-height:125px;">
         <div class="box-head">
           <b style="color:#065f46; font-size:14px;">Funga Mahesabu ya Muuzaji wa Duka &amp; Tuma HQ</b>
-          <button type="button" id="hq_fai_risti_btn" onclick="window.hqRequestShopReceipt('MOSHI-MJINI')" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">
-            Fai Risti
-          </button>
         </div>
         <div id="sh_shift_close_summary" style="margin-top:6px; font-size:12px; color:#064e3b; line-height:1.45;"></div>
         <div id="sh_shift_close_inputs_area" style="display:block; margin-top:8px;">
@@ -2517,413 +2509,152 @@
   </div>
 </div>
 
+<!-- HQ: Jedwali la Thibitisha Hesabu lenye kitufe cha "Dai Risti" juu kulia -->
+<div id="hqApproveShiftCard" class="card" style="border:2px solid #0f766e;">
+  <div class="box-head" style="display:flex; justify-content:space-between; align-items:center;">
+    <b>Thibitisha Hesabu za Duka</b>
+    <button type="button" id="hq_dai_risti_btn" onclick="window.hqDaiRisti('MOSHI-MJINI')" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer;">
+      Dai Risti
+    </button>
+  </div>
+  <div id="hq_approve_shifts_list" style="margin-top:8px;"></div>
+</div>
+
 <script>
 (function () {
-  const SH_RECEIPT_PRINTS_KEY = "tf_shop_receipt_prints_v1";
-  const SH_TARGET_CHANGES_KEY = "tf_shop_target_changes_v1";
-  const SH_HQ_RECEIPT_QUEUE_KEY = "tf_hq_receipt_requests_v1";
-  const SH_HQ_RECEIPT_DEMAND_KEY = "tf_hq_receipt_demand_v1";
-  const SH_LAST_MIDNIGHT_RESET_KEY = "tf_shop_midnight_reset_v1";
+  const DEMAND_KEY = "tf_hq_dai_risti_state_v1";
+  const WARN_SEEN_KEY = "tf_shop_warning_seen_date_v1";
+  const CHANNEL_NAME = "tf_pos_live_sync_v1";
+  const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
 
-  function shGetTodayISO() {
+  function todayISO() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
-  function shGetMonthKey() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  function readDemand() {
+    const stReq = window.state && window.state.hqReceiptDemand;
+    if (stReq) return stReq;
+    try { return JSON.parse(localStorage.getItem(DEMAND_KEY) || "null"); } catch { return null; }
   }
 
-  function shFmtDate(iso) {
-    const d = iso ? new Date(iso) : new Date();
-    if (isNaN(d.getTime())) return String(iso || "");
-    return d.toLocaleDateString("sw-TZ", { day: "2-digit", month: "short", year: "numeric" });
-  }
-
-  // 12: Zuia kufutwa kwa historia, stock, mauzo na ripoti milele
-  const _origRemoveItem = localStorage.removeItem.bind(localStorage);
-  localStorage.removeItem = function (k) {
-    if (/stock|sales|history|report|closed_shifts|pos_live_state/i.test(String(k))) {
-      console.warn("[Ulinzi] Imekataliwa kufuta:", k);
-      return;
-    }
-    return _origRemoveItem(k);
-  };
-
-  function shSyncCloud() {
+  function writeDemand(val) {
+    window.state = window.state || {};
+    window.state.hqReceiptDemand = val;
+    try { localStorage.setItem(DEMAND_KEY, JSON.stringify(val)); } catch {}
+    if (bc) bc.postMessage({ type: "HQ_DEMAND_UPDATE", demand: val });
     if (typeof window.saveState === "function") window.saveState();
-    if (typeof window.renderAllPortals === "function") window.renderAllPortals();
   }
 
-  // 6: Futa mauzo ya leo kila siku saa 6:00 usiku (00:00) bila kugusa historia ya milele
-  function shCheckMidnightReset() {
-    const now = new Date();
-    const today = shGetTodayISO();
-    const lastReset = localStorage.getItem(SH_LAST_MIDNIGHT_RESET_KEY);
-    const st = window.state || (window.state = {});
-    const salesDate = st.shopTodaySalesDate || today;
-    if (salesDate !== today || (now.getHours() === 0 && lastReset !== today)) {
-      st.shopTodaySales = [];
-      st.shopTodaySalesDate = today;
-      localStorage.setItem(SH_LAST_MIDNIGHT_RESET_KEY, today);
-      shSyncCloud();
-    }
-  }
-
-  // 1, 2 & 3: Target, Bonus (shopBonusHarvested pekee, bila HQ auto-fill) & kikomo mara 3/mwezi
-  window.shUpdateTargetAndBonusUI = function () {
-    const st = window.state || {};
-    const t = st.shopTarget || {};
-    const item = String(t.itemName || "").trim();
-    const targetQty = Number(t.qty || 0);
-    const reachedQty = Number(t.reachedQty || 0);
-    const bonusAmt = Number(t.bonusAmt || 0);
-    const rem = Math.max(0, targetQty - reachedQty);
-
-    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    setTxt("sh_tb_item_name", item || "Zote");
-    setTxt("sh_tb_target_qty", String(targetQty));
-    setTxt("sh_tb_reached_qty", String(reachedQty));
-    setTxt("sh_tb_rem_qty", String(rem));
-    setTxt("sh_tb_bonus_amt", "TZS " + bonusAmt.toLocaleString("en-US"));
-    setTxt("sh_bonus_box_val", "TZS " + Number(st.shopBonusHarvested || 0).toLocaleString("en-US"));
-
-    const vunaBtn = document.getElementById("sh_vuna_bonus_btn");
-    if (vunaBtn) {
-      const canHarvest = targetQty > 0 && reachedQty >= targetQty && bonusAmt > 0;
-      vunaBtn.disabled = !canHarvest;
-      vunaBtn.style.opacity = canHarvest ? "1" : "0.4";
-      vunaBtn.style.cursor = canHarvest ? "pointer" : "not-allowed";
-    }
+  // 2) HQ kubonyeza "Dai Risti"
+  window.hqDaiRisti = function (shopName) {
+    const demand = {
+      shop: shopName || "MOSHI-MJINI",
+      date: todayISO(),
+      demanded: true,
+      fulfilled: false,
+      updatedAt: Date.now()
+    };
+    writeDemand(demand);
+    syncShopReceiptBanner();
+    alert("Dai Risti limetumwa kwa " + demand.shop + " (" + demand.date + ").");
   };
 
-  window.harvestShopPhoneBonus = function () {
-    const st = window.state || {};
-    const t = st.shopTarget || {};
-    const targetQty = Number(t.qty || 0);
-    const reachedQty = Number(t.reachedQty || 0);
-    const bonusAmt = Number(t.bonusAmt || 0);
-    if (!(targetQty > 0 && reachedQty >= targetQty && bonusAmt > 0)) return;
-
-    st.shopBonusHarvested = Number(st.shopBonusHarvested || 0) + bonusAmt;
-    t.reachedQty = 0;
-    st.shopTarget = t;
-    shSyncCloud();
-    window.shUpdateTargetAndBonusUI();
-    alert("Umevuna bonasi ya TZS " + bonusAmt.toLocaleString("en-US") + ". Target inaanza upya.");
-  };
-
-  window.hqChangeShopTargetLimited = function (newItemName, newQty, newBonusAmt) {
-    const mKey = shGetMonthKey();
-    const map = JSON.parse(localStorage.getItem(SH_TARGET_CHANGES_KEY) || "{}");
-    if (Number(map[mKey] || 0) >= 3) {
-      alert("Kikomo kimefika: Unaweza kubadilisha target na aina ya bidhaa mara 3 tu kwa mwezi.");
+  // Muuza duka akituma risiti sahihi
+  window.shSubmitValidReceipt = function (payload) {
+    const d = readDemand();
+    const valid = payload && payload.date === todayISO() && Number(payload.amount) === Number(payload.todayTotal);
+    if (!valid) {
+      alert("Risiti au kiasi si sahihi kwa tarehe ya leo.");
       return false;
     }
-    map[mKey] = Number(map[mKey] || 0) + 1;
-    localStorage.setItem(SH_TARGET_CHANGES_KEY, JSON.stringify(map));
-
-    window.state = window.state || {};
-    window.state.shopTarget = {
-      itemName: String(newItemName || "").trim(),
-      qty: Number(newQty || 0),
-      bonusAmt: Number(newBonusAmt || 0),
-      reachedQty: 0
-    };
-    shSyncCloud();
-    window.shUpdateTargetAndBonusUI();
+    const next = { ...(d || {}), date: todayISO(), demanded: false, fulfilled: true, updatedAt: Date.now() };
+    writeDemand(next);
+    syncShopReceiptBanner();
     return true;
   };
 
-  // HQ kudai risiti ("Fai Risti") -> banner juu upande wa duka hadi atume risiti
-  window.hqRequestShopReceipt = function (shopName) {
-    const req = { shop: shopName || "MOSHI-MJINI", requestedAt: Date.now(), fulfilled: false };
-    localStorage.setItem(SH_HQ_RECEIPT_DEMAND_KEY, JSON.stringify(req));
-    window.state = window.state || {};
-    window.state.hqReceiptRequested = req;
-    shSyncCloud();
-    window.shSyncReceiptBanner();
-    alert("Ombi la risiti (Fai Risti) limetumwa kwa duka.");
-  };
-
-  window.shMarkReceiptSentToHQ = function () {
-    const raw = localStorage.getItem(SH_HQ_RECEIPT_DEMAND_KEY);
-    if (raw) {
-      const req = JSON.parse(raw);
-      req.fulfilled = true;
-      localStorage.setItem(SH_HQ_RECEIPT_DEMAND_KEY, JSON.stringify(req));
-    }
-    if (window.state) window.state.hqReceiptRequested = null;
-    shSyncCloud();
-    window.shSyncReceiptBanner();
-  };
-
-  window.shSyncReceiptBanner = function () {
-    const banner = document.getElementById("sh_hq_receipt_alert_banner");
-    if (!banner) return;
-    const stReq = window.state && window.state.hqReceiptRequested;
-    const lsReq = JSON.parse(localStorage.getItem(SH_HQ_RECEIPT_DEMAND_KEY) || "null");
-    const activeReq = (stReq && !stReq.fulfilled) ? stReq : (lsReq && !lsReq.fulfilled ? lsReq : null);
-    banner.style.display = activeReq ? "block" : "none";
-  };
-
-  // Zuia renderAllPortals / renderAll ya zamani kufuta Bonus iliyovunwa au kuficha banner
-  ["renderAllPortals", "renderAll"].forEach((fnName) => {
-    const orig = window[fnName];
-    if (typeof orig === "function" && !orig._tfShopGuard) {
-      const wrapped = function (...args) {
-        const res = orig.apply(this, args);
-        window.shUpdateTargetAndBonusUI();
-        window.shSyncReceiptBanner();
-        return res;
-      };
-      wrapped._tfShopGuard = true;
-      window[fnName] = wrapped;
-    }
-  });
-
-  // 4: Chagua aina ya simu + bei elekezi automatik
-  window.shPopulatePhoneSelect = function () {
-    const sel = document.getElementById("sh_left_phone_select");
-    if (!sel) return;
-    const list = (window.state && Array.isArray(window.state.phonesStock)) ? window.state.phonesStock : [];
-    const cur = sel.value;
-    sel.innerHTML = `<option value="">-- Chagua aina ya simu --</option>` +
-      list.filter((p) => Number(p.qty || 0) > 0).map((p) => {
-        const name = String(p.name || p.model || "");
-        const price = Number(p.price || 0);
-        return `<option value="${name}" data-price="${price}">${name} (Stock: ${p.qty})</option>`;
-      }).join("");
-    if (cur) sel.value = cur;
-  };
-
-  document.addEventListener("change", function (e) {
-    if (e.target && e.target.id === "sh_left_phone_select") {
-      const opt = e.target.options[e.target.selectedIndex];
-      const nameInp = document.getElementById("sh_left_name_inp");
-      const priceInp = document.getElementById("sh_left_price_inp");
-      if (nameInp) nameInp.value = opt ? opt.value : "";
-      if (priceInp) priceInp.value = opt ? (opt.getAttribute("data-price") || "") : "";
-    }
-  });
-
-  // 1, 4, 6, 13, 14, 17: Uza simu
-  window.shSellLeftItem = function () {
-    const sel = document.getElementById("sh_left_phone_select");
-    const itemName = sel ? sel.value : "";
-    const customer = (document.getElementById("sh_left_customer_inp")?.value || "").trim();
-    const qty = Math.max(1, Number(document.getElementById("sh_left_qty_inp")?.value || 1));
-    const price = Number(document.getElementById("sh_left_price_inp")?.value || 0);
-    const imei1 = (document.getElementById("sh_left_code_inp")?.value || "").trim();
-    const imei2 = (document.getElementById("sh_left_imei2_inp")?.value || "").trim();
-
-    if (!itemName) return alert("Chagua aina ya simu kwanza.");
-    if (!customer) return alert("Lazima uandike jina la mteja.");
-
-    const st = window.state || {};
-    const stockItem = (st.phonesStock || []).find((p) => String(p.name || p.model) === itemName);
-    if (!stockItem || Number(stockItem.qty || 0) < qty) return alert("Stock haitoshi.");
-
-    const total = qty * price;
-    const issueReceipt = confirm(`Mteja: ${customer}\nBidhaa: ${itemName} x${qty}\nJumla: TZS ${total.toLocaleString("en-US")}\n\nOK = Toa risiti, Cancel = Kamilisha mauzo.`);
-
-    stockItem.qty = Number(stockItem.qty) - qty;
-    const sale = {
-      id: "SL-" + Date.now(),
-      date: shGetTodayISO(),
-      ts: Date.now(),
-      itemName, qty, price, total, customer, imei1, imei2,
-      status: "pending_hq"
-    };
-
-    st.shopTodaySalesDate = shGetTodayISO();
-    st.shopTodaySales = st.shopTodaySales || [];
-    st.shopTodaySales.push(sale);
-    st.shopSalesHistory = st.shopSalesHistory || [];
-    st.shopSalesHistory.unshift(sale);
-    st.hqPendingApprovals = st.hqPendingApprovals || [];
-    st.hqPendingApprovals.unshift(sale);
-
-    const targetItem = String((st.shopTarget && st.shopTarget.itemName) || "").trim().toLowerCase();
-    if (targetItem && targetItem === itemName.toLowerCase()) {
-      st.shopTarget.reachedQty = Number(st.shopTarget.reachedQty || 0) + qty;
-    }
-
-    shSyncCloud();
-    window.shPopulatePhoneSelect();
-    window.shUpdateTargetAndBonusUI();
-    window.shRenderAllShopViews();
-    if (issueReceipt) window.shPrintReceiptWithLimit(sale.id);
-  };
-
-  // 8 & 17: Funga hesabu & tuma HQ (mauzo ya siku hujifuta kusubiri kesho)
-  window.shCloseShiftAndSendHQ = function () {
-    const extraName = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
-    const extraAmt = Number(document.getElementById("sh_extra_income_inp")?.value || 0);
-    const note = (document.getElementById("sh_shift_note_inp")?.value || "").trim();
-    if (!extraName || Number.isNaN(extraAmt) || extraAmt < 0) {
-      return alert("Jaza jina la mapato ya ziada na kiasi sahihi.");
-    }
-
-    const st = window.state || {};
-    const today = shGetTodayISO();
-    const todaySales = (st.shopTodaySales || []).filter((s) => s.date === today);
-    const salesTotal = todaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
-
-    const shiftEntry = {
-      id: "SH-" + Date.now(),
-      date: today,
-      salesTotal,
-      extraIncomeName: extraName,
-      extraIncomeAmt: extraAmt,
-      total: salesTotal + extraAmt,
-      note,
-      status: "pending_hq"
-    };
-
-    st.hqPendingApprovals = st.hqPendingApprovals || [];
-    st.hqPendingApprovals.unshift(shiftEntry);
-    st.shopTodaySales = [];
-    shSyncCloud();
-    window.shRenderAllShopViews();
-    alert("Hesabu zimetumwa HQ. Mauzo ya leo yamefutwa kusubiri kesho.");
-  };
-
-  // 16: HQ ku-approve bila kuzuia kama hajaomba risiti -> historia chini na tarehe husika
+  // 2) HQ ku-approve: inakataa kama Dai Risti imewashwa na hajatuma risiti sahihi
   window.hqApproveShiftSafe = function (entryId) {
-    const st = window.state || {};
-    st.hqPendingApprovals = st.hqPendingApprovals || [];
-    const idx = st.hqPendingApprovals.findIndex((s) => s.id === entryId);
-    if (idx === -1) return;
-    const [approved] = st.hqPendingApprovals.splice(idx, 1);
-    approved.status = "approved";
-    approved.approvedDate = shGetTodayISO();
-    st.shopClosedHistory = st.shopClosedHistory || [];
-    st.shopClosedHistory.push(approved);
-    shSyncCloud();
-    window.shRenderAllShopViews();
-  };
-  window.hqApproveShiftSale = window.hqApproveShiftSafe;
-
-  // 13: Print risiti mara 2 tu ndani ya saa 24
-  window.shPrintReceiptWithLimit = function (saleId) {
-    const map = JSON.parse(localStorage.getItem(SH_RECEIPT_PRINTS_KEY) || "{}");
-    const rec = map[saleId] || { count: 0, firstTs: Date.now() };
-    if ((Date.now() - rec.firstTs) / 3600000 > 24) return alert("Muda wa saa 24 wa kuprint risiti umepita.");
-    if (rec.count >= 2) return alert("Umeshaprint risiti hii mara 2.");
-    rec.count += 1;
-    map[saleId] = rec;
-    localStorage.setItem(SH_RECEIPT_PRINTS_KEY, JSON.stringify(map));
-    window.print();
-  };
-
-  // 7: Uhakiki wa risiti / mwamala wa simu + ombi la risiti ya leo kutoka HQ
-  window.shRequestTodayReceiptFromHQ = function (shopId) {
-    const q = JSON.parse(localStorage.getItem(SH_HQ_RECEIPT_QUEUE_KEY) || "[]");
-    q.push({ id: "RQ-" + Date.now(), shopId, date: shGetTodayISO(), status: "requested" });
-    localStorage.setItem(SH_HQ_RECEIPT_QUEUE_KEY, JSON.stringify(q));
-    window.hqRequestShopReceipt(shopId);
-  };
-
-  window.shValidateTransactionReceipt = function ({ amount, dateStr, channel, todayTotal }) {
-    const valid = ["mpesa", "mix by yas", "airtel money", "halopesa", "risiti"];
-    const ch = String(channel || "").trim().toLowerCase();
-    if (!valid.some((v) => ch.includes(v))) {
-      alert("Weka risiti au mwamala sahihi (M-Pesa, Mix by Yas, Airtel Money, Halopesa).");
+    const demand = readDemand();
+    if (demand && demand.demanded && !demand.fulfilled) {
+      alert("Imekataliwa ku-approve: Muuza duka bado hajatuma risiti sahihi ya " + (demand.date || todayISO()) + ".");
       return false;
     }
-    if (dateStr !== shGetTodayISO()) {
-      alert("Tarehe ya risiti/mwamala siyo ya leo.");
-      return false;
+    if (typeof window.hqApproveShiftSale === "function") {
+      return window.hqApproveShiftSale(entryId);
     }
-    if (Number(amount) !== Number(todayTotal)) {
-      alert("Kiasi hakilingani na mauzo ya leo.");
-      return false;
-    }
-    window.shMarkReceiptSentToHQ();
     return true;
   };
 
-  // 8: Kitufe cha Funga Hesabu & Tuma HQ kiwake kijani akimaliza kujaza
-  window.shCheckShiftSendBtnState = function () {
-    const nameVal = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
-    const amtRaw = document.getElementById("sh_extra_income_inp")?.value;
-    const btn = document.getElementById("sh_close_shift_send_btn");
-    if (!btn) return;
-    const ok = nameVal.length > 0 && amtRaw !== "" && Number(amtRaw) >= 0;
-    btn.disabled = !ok;
-    btn.style.opacity = ok ? "1" : "0.45";
-    btn.style.background = ok ? "#16a34a" : "";
-  };
+  function syncShopReceiptBanner() {
+    const banner = document.getElementById("sh_hq_receipt_alert_banner");
+    const lbl = document.getElementById("sh_receipt_demand_date_lbl");
+    const demand = readDemand();
+    const active = !!(demand && demand.demanded && !demand.fulfilled);
+    if (banner) banner.style.display = active ? "block" : "none";
+    if (lbl) lbl.textContent = (demand && demand.date) || todayISO();
+  }
 
-  document.addEventListener("input", function (e) {
-    if (e.target && (e.target.id === "sh_extra_income_name_inp" || e.target.id === "sh_extra_income_inp")) {
-      window.shCheckShiftSendBtnState();
-    }
-  });
+  // 3) Onyo la duka likiingia -> Sawa -> Onyo la bidhaa zilizoisha -> Sawa -> halirudi leo hadi kesho asubuhi
+  function runEntryWarningsOncePerDay() {
+    const demand = readDemand();
+    if (!(demand && demand.demanded && !demand.fulfilled)) return;
 
-  document.addEventListener("click", function (e) {
-    const actBtn = e.target.closest("[data-act]");
-    if (!actBtn) return;
-    const act = actBtn.getAttribute("data-act");
-    if (act === "shSellLeftItem") window.shSellLeftItem();
-    if (act === "harvestShopPhoneBonus") window.harvestShopPhoneBonus();
-    if (act === "shCloseShiftAndSendHQ") window.shCloseShiftAndSendHQ();
-  });
+    const today = todayISO();
+    const seenKey = `${WARN_SEEN_KEY}_${today}`;
+    if (localStorage.getItem(seenKey) === "done") return;
 
-  window.shRenderAllShopViews = function () {
-    shCheckMidnightReset();
-    window.shSyncReceiptBanner();
+    alert("⚠️ Onyo: HQ inadai utume risiti sahihi ya tarehe " + (demand.date || today) + ".");
     const st = window.state || {};
-    const today = shGetTodayISO();
-    const dateLbl = document.getElementById("sh_today_sold_date_lbl");
-    if (dateLbl) dateLbl.textContent = today;
+    const outOfStock = (st.phonesStock || [])
+      .filter((p) => Number(p.qty || 0) <= 0)
+      .map((p) => p.name || p.model)
+      .filter(Boolean);
 
-    const todayBox = document.getElementById("sh_today_sold_big_box");
-    if (todayBox) {
-      const list = (st.shopTodaySales || []).filter((s) => s.date === today);
-      todayBox.innerHTML = list.length
-        ? list.map((s) => `<div style="padding:5px 0; border-bottom:1px dashed #cbd5e1;"><b>${s.itemName}</b> x${s.qty} — TZS ${Number(s.total).toLocaleString("en-US")} (${s.customer})</div>`).join("")
-        : `<div style="color:#64748b;">Hakuna bidhaa iliyouzwa leo bado.</div>`;
-    }
+    alert(
+      outOfStock.length
+        ? "📦 Bidhaa zilizoisha dukani:\n- " + outOfStock.join("\n- ")
+        : "📦 Hakuna bidhaa zilizoisha dukani kwa sasa."
+    );
+    localStorage.setItem(seenKey, "done");
+  }
 
-    const hist1 = document.getElementById("sh_daily_sales_history_bottom");
-    if (hist1) {
-      const list = st.shopSalesHistory || [];
-      hist1.innerHTML = list.length
-        ? list.map((s) => `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #e2e8f0; gap:8px;">
-            <div><b>${s.itemName}</b> x${s.qty} • ${s.customer} • TZS ${Number(s.total).toLocaleString("en-US")}</div>
-            <button type="button" onclick="window.shPrintReceiptWithLimit('${s.id}')" style="padding:4px 8px; font-size:11px;">Print Risiti</button>
-          </div>`).join("")
-        : "Hakuna historia ya mauzo bado.";
-    }
+  // 4) Ulinzi wa Bonus (isijiandike kote hadi avune) + Live sync
+  const bonusEl = document.getElementById("sh_bonus_box_val");
+  function enforceBonus() {
+    if (!bonusEl) return;
+    const harvested = Number((window.state && window.state.shopBonusHarvested) || 0);
+    const expected = "TZS " + harvested.toLocaleString("en-US");
+    if (bonusEl.textContent !== expected) bonusEl.textContent = expected;
+  }
 
-    const pendingBox = document.getElementById("sh_pending_shifts_queue_box");
-    if (pendingBox) {
-      const pending = st.hqPendingApprovals || [];
-      pendingBox.innerHTML = pending.length
-        ? pending.map((s) => `<div style="padding:5px 0; border-bottom:1px dashed #93c5fd;">${shFmtDate(s.date)} • <b>${s.itemName || s.extraIncomeName || "Hesabu"}</b> • TZS ${Number(s.total || 0).toLocaleString("en-US")} (${s.status})</div>`).join("")
-        : `<div style="color:#64748b;">Hakuna hesabu zinazosubiri.</div>`;
-    }
+  if (bonusEl) {
+    new MutationObserver(enforceBonus).observe(bonusEl, { childList: true, characterData: true, subtree: true });
+  }
 
-    const closedBox = document.getElementById("sh_closed_shifts_history_bottom");
-    if (closedBox) {
-      const closed = st.shopClosedHistory || [];
-      closedBox.innerHTML = closed.length
-        ? closed.map((s) => `<div style="padding:6px 0; border-bottom:1px solid #cbd5e1;">✅ <b>${shFmtDate(s.approvedDate || s.date)}</b> • ${s.itemName || s.extraIncomeName || "Hesabu"} • TZS ${Number(s.total || 0).toLocaleString("en-US")}</div>`).join("")
-        : "Hakuna historia ya mahesabu yaliyofungwa bado.";
-      closedBox.scrollTop = closedBox.scrollHeight;
+  if (bc) {
+    bc.onmessage = function (ev) {
+      if (ev.data && ev.data.type === "HQ_DEMAND_UPDATE") {
+        window.state = window.state || {};
+        window.state.hqReceiptDemand = ev.data.demand;
+        syncShopReceiptBanner();
+        runEntryWarningsOncePerDay();
+      }
+    };
+  }
+
+  window.addEventListener("storage", function (e) {
+    if (e.key === DEMAND_KEY) {
+      syncShopReceiptBanner();
+      runEntryWarningsOncePerDay();
     }
-  };
+  });
 
   document.addEventListener("DOMContentLoaded", function () {
-    shCheckMidnightReset();
-    window.shPopulatePhoneSelect();
-    window.shUpdateTargetAndBonusUI();
-    window.shSyncReceiptBanner();
-    window.shRenderAllShopViews();
-    window.shCheckShiftSendBtnState();
+    syncShopReceiptBanner();
+    enforceBonus();
+    runEntryWarningsOncePerDay();
   });
 })();
 </script>
