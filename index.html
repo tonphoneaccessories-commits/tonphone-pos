@@ -5588,12 +5588,15 @@
         }
       }
 
-      /* KUSOMANA LIVE BILA VIZUIZI VYOVYOTE NDANI YA MFUMO */
+            /* KUSOMANA LIVE BILA VIZUIZI VYOVYOTE NDANI YA MFUMO */
       var sbClient = null;
       var pendingPushQueued = false;
       var realtimeChannelRef = null;
       var liveSyncPushTimer = null;
       var MASTER_LIVE_DOC_ID = "ton_phone_accessories_master_live";
+      var TF_BRIDGE_STATE_KEY = "tf_pos_live_state_v1";
+      var __tfLastRemoteUpdatedAt = "";
+      var __tfLastPushFingerprint = "";
 
       try {
         if (window.supabase && typeof window.supabase.createClient === "function") {
@@ -5661,6 +5664,77 @@
         return merged.concat(noIdItems);
       }
 
+      function syncIncomingTargetBonusAndStockToPortals(src) {
+        if (!src || typeof src !== "object") return;
+        try {
+          window.HQ_STATE = state;
+          window.hqState = state;
+
+          var targetObj = src.target || src.productTarget || (src.settings && src.settings.target) || {};
+          var bonusObj = src.bonusConfig || (src.settings && src.settings.bonusConfig) || {};
+          var itemName = targetObj.itemName || targetObj.name || src.targetItem || bonusObj.itemName || "Zote";
+          var targetQty = targetObj.qty !== undefined ? targetObj.qty : (targetObj.targetQty !== undefined ? targetObj.targetQty : (src.targetQty || 0));
+          var bonusAmt = targetObj.bonusAmt !== undefined ? targetObj.bonusAmt : (targetObj.bonus !== undefined ? targetObj.bonus : (bonusObj.amount || src.bonusAmt || 0));
+
+          var bridgeRaw = localStorage.getItem(TF_BRIDGE_STATE_KEY) || "{}";
+          var bridge = {};
+          try { bridge = JSON.parse(bridgeRaw) || {}; } catch (e) { bridge = {}; }
+
+          bridge.target = {
+            itemName: String(itemName || "Zote"),
+            qty: Number(targetQty || 0),
+            bonusAmt: Number(bonusAmt || 0)
+          };
+
+          if (Array.isArray(src.stock)) {
+            bridge.stock = src.stock.map(function(s) {
+              return {
+                name: s.name || s.itemName || "",
+                code: s.code || s.barcode || "",
+                price: Number(s.price || s.guidePrice || s.sellPrice || 0),
+                initQty: Number(s.initQty !== undefined ? s.initQty : (s.qty || 0)),
+                soldQty: Number(s.soldQty || 0),
+                type: s.type || "phone"
+              };
+            });
+          }
+
+          if (Array.isArray(src.directBonuses)) {
+            var shopSum = 0;
+            var agentSum = 0;
+            src.directBonuses.forEach(function(b) {
+              if (!b) return;
+              var amt = Number(b.amount || b.bonus || 0);
+              var role = String(b.role || b.recipient || b.targetRole || "").toLowerCase();
+              if (role.indexOf("shop") !== -1 || role.indexOf("duka") !== -1) shopSum += amt;
+              if (role.indexOf("agent") !== -1 || role.indexOf("wakala") !== -1) agentSum += amt;
+            });
+            bridge.shopBonus = shopSum;
+            bridge.agentBonus = agentSum;
+          }
+
+          bridge.directBonuses = Array.isArray(src.directBonuses) ? src.directBonuses : (bridge.directBonuses || []);
+          bridge.hqCommLedger = Array.isArray(src.hqCommLedger) ? src.hqCommLedger : (bridge.hqCommLedger || []);
+          bridge.profitSummary = src.profitSummary || src.profits || bridge.profitSummary || null;
+          bridge.updated_at = new Date().toISOString();
+
+          localStorage.setItem(TF_BRIDGE_STATE_KEY, JSON.stringify(bridge));
+
+          if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
+            window.tfPushTargetAndBonusFromHQ({
+              itemName: bridge.target.itemName,
+              targetQty: bridge.target.qty,
+              bonusAmt: bridge.target.bonusAmt,
+              directBonus: 0,
+              recipient: "all"
+            });
+          }
+          if (typeof window.renderAllPortals === "function") {
+            window.renderAllPortals();
+          }
+        } catch (e) {}
+      }
+
       function applyIncomingFullState(incoming, shouldSaveLocal) {
         if (!incoming || typeof incoming !== "object") return;
         if (isPullingRemote) return;
@@ -5678,6 +5752,13 @@
               state[k] = mergeCollectionsById(state[k] || [], incoming[k]);
             }
           });
+
+          if (incoming.target && typeof incoming.target === "object") {
+            state.target = Object.assign({}, state.target || {}, incoming.target);
+          }
+          if (incoming.bonusConfig && typeof incoming.bonusConfig === "object") {
+            state.bonusConfig = Object.assign({}, state.bonusConfig || {}, incoming.bonusConfig);
+          }
           if (incoming.outerPromo && typeof incoming.outerPromo === "object") {
             if (incoming.outerPromo.imgUrl !== undefined) {
               state.outerPromo = Object.assign({}, state.outerPromo || {}, incoming.outerPromo);
@@ -5690,12 +5771,16 @@
               state.settings = Object.assign({}, state.settings, incoming.settings);
             }
           }
-          syncAllNumbersToUnlimitedVault();
-          if (shouldSaveLocal) {
+
+          if (typeof syncAllNumbersToUnlimitedVault === "function") {
+            syncAllNumbersToUnlimitedVault();
+          }
+          if (shouldSaveLocal && typeof writeMem === "function") {
             writeMem(STORE_KEY, JSON.stringify(state));
           }
-          renderAll();
-          renderOuterHqPromoBanner();
+          if (typeof renderAll === "function") renderAll();
+          if (typeof renderOuterHqPromoBanner === "function") renderOuterHqPromoBanner();
+          syncIncomingTargetBonusAndStockToPortals(Object.assign({}, state, incoming));
         } catch (e) {
           /* Linda mfumo usisimame */
         } finally {
@@ -5712,14 +5797,23 @@
         isPushingRemote = true;
         pendingPushQueued = false;
         var nowIso = new Date().toISOString();
+        if (!state.settings) state.settings = {};
         state.settings.lastUpdated = nowIso;
 
         try {
+          var payloadCopy = Object.assign({}, state);
+          __tfLastPushFingerprint = JSON.stringify({
+            target: payloadCopy.target || null,
+            bonusCount: (payloadCopy.directBonuses || []).length,
+            stockCount: (payloadCopy.stock || []).length,
+            commCount: (payloadCopy.hqCommLedger || []).length
+          });
+
           sbClient
             .from("pos_live_state")
             .upsert({
               id: MASTER_LIVE_DOC_ID,
-              payload: state,
+              payload: payloadCopy,
               updated_at: nowIso
             }, { onConflict: "id" })
             .then(function() {
@@ -5740,9 +5834,11 @@
 
       function pushStateToCloudLive() {
         if (isPullingRemote) return;
+        if (!state.settings) state.settings = {};
         state.settings.lastUpdated = new Date().toISOString();
 
-        /* Sambaza papo hapo kwa tabs zingine kwenye kifaa kimoja */
+        syncIncomingTargetBonusAndStockToPortals(state);
+
         try {
           if (liveBroadcast) {
             liveBroadcast.postMessage({ sender: DEVICE_NODE_ID, payload: state });
@@ -5769,9 +5865,11 @@
             .eq("id", MASTER_LIVE_DOC_ID)
             .maybeSingle()
             .then(function(res) {
-              if (res && res.data && res.data.payload) {
-                applyIncomingFullState(res.data.payload, true);
-              }
+              if (!res || res.error || !res.data || !res.data.payload) return;
+              var updatedAt = String(res.data.updated_at || "");
+              if (updatedAt && updatedAt === __tfLastRemoteUpdatedAt) return;
+              __tfLastRemoteUpdatedAt = updatedAt;
+              applyIncomingFullState(res.data.payload, true);
             }, function() {});
         } catch (e) {}
       }
@@ -5789,6 +5887,8 @@
               { event: "*", schema: "public", table: "pos_live_state" },
               function(payload) {
                 if (payload && payload.new && payload.new.payload) {
+                  var upd = String(payload.new.updated_at || "");
+                  if (upd) __tfLastRemoteUpdatedAt = upd;
                   applyIncomingFullState(payload.new.payload, true);
                 }
               }
@@ -5804,9 +5904,9 @@
       }
 
       function load() {
-        loadVault();
+        if (typeof loadVault === "function") loadVault();
         try {
-          var raw = readMem(STORE_KEY);
+          var raw = typeof readMem === "function" ? readMem(STORE_KEY) : null;
           if (raw) {
             var parsed = JSON.parse(raw);
             if (parsed && typeof parsed === "object") {
@@ -5816,27 +5916,40 @@
             }
           }
         } catch (e) {}
-        var hqVault = loadPermanentHqVault();
+        var hqVault = typeof loadPermanentHqVault === "function" ? loadPermanentHqVault() : {};
         if (!state.settings) state.settings = {};
         state.settings.hqPhone = normalizePhone(state.settings.hqPhone || hqVault.phone || DEFAULT_HQ_PHONE);
         state.settings.hqPass = String(state.settings.hqPass || hqVault.password || DEFAULT_HQ_PASS);
-        syncAllNumbersToUnlimitedVault();
+        if (typeof syncAllNumbersToUnlimitedVault === "function") {
+          syncAllNumbersToUnlimitedVault();
+        }
+        syncIncomingTargetBonusAndStockToPortals(state);
       }
 
       function save() {
+        if (!state.settings) state.settings = {};
         state.settings.lastUpdated = new Date().toISOString();
-        syncAllNumbersToUnlimitedVault();
-        try { writeMem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+        if (typeof syncAllNumbersToUnlimitedVault === "function") {
+          syncAllNumbersToUnlimitedVault();
+        }
+        try {
+          if (typeof writeMem === "function") writeMem(STORE_KEY, JSON.stringify(state));
+        } catch (e) {}
         pushStateToCloudLive();
       }
 
       /* Kusomana mara moja tab ikifunguka, mtandao ukirudi, au kifaa kikihifadhi */
       window.addEventListener("storage", function(ev) {
-        if (ev && ev.key === STORE_KEY && ev.newValue) {
+        if (!ev || !ev.newValue) return;
+        if (ev.key === STORE_KEY) {
           try {
             var parsed = JSON.parse(ev.newValue);
             applyIncomingFullState(parsed, false);
           } catch (e) {}
+        } else if (ev.key === TF_BRIDGE_STATE_KEY) {
+          if (typeof window.renderAllPortals === "function") {
+            try { window.renderAllPortals(); } catch (e) {}
+          }
         }
       });
       window.addEventListener("online", function() {
@@ -5852,6 +5965,7 @@
           pullStateFromCloudLive();
         }
       });
+
 
       
 
