@@ -5926,6 +5926,7 @@ function pushStateToCloudLive() {
 }
 
 function pullStateFromCloudLive() {
+function pullStateFromCloudLive() {
   if (!sbClient || isPullingRemote) return;
   try {
     sbClient
@@ -5934,8 +5935,32 @@ function pullStateFromCloudLive() {
       .eq("id", MASTER_LIVE_DOC_ID)
       .maybeSingle()
       .then(function(res) {
-        if (res && res.data && res.data.payload) {
-          applyIncomingFullState(res.data.payload, true);
+        if (!res || res.error || !res.data || !res.data.payload) return;
+
+        var updatedAt = String(res.data.updated_at || "");
+        if (updatedAt && window.__tfPullLastUpdatedAt === updatedAt) return;
+        window.__tfPullLastUpdatedAt = updatedAt;
+
+        var payload = res.data.payload;
+        applyIncomingFullState(payload, true);
+
+        if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
+          var t = payload.target || payload.productTarget || (payload.settings && payload.settings.target) || {};
+          var bCfg = payload.bonusConfig || (payload.settings && payload.settings.bonusConfig) || {};
+          window.tfPushTargetAndBonusFromHQ({
+            itemName: t.itemName || t.name || payload.targetItem || bCfg.itemName || "Zote",
+            targetQty: t.qty !== undefined ? t.qty : (t.targetQty !== undefined ? t.targetQty : (payload.targetQty || 0)),
+            bonusAmt: t.bonusAmt !== undefined ? t.bonusAmt : (t.bonus !== undefined ? t.bonus : (bCfg.amount || payload.bonusAmt || 0)),
+            directBonus: payload.directBonus !== undefined ? payload.directBonus : (payload.bonus !== undefined ? payload.bonus : 0),
+            recipient: payload.recipient || "all"
+          });
+        }
+
+        if (typeof window.renderAllPortals === "function") {
+          try { window.renderAllPortals(); } catch (e) {}
+        }
+        if (typeof window.tfForceApplyTargetBonusDom === "function") {
+          try { window.tfForceApplyTargetBonusDom(); } catch (e) {}
         }
       }, function() {});
   } catch (e) {}
