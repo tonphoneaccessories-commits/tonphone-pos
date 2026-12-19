@@ -2391,6 +2391,11 @@
           <span class="elec-pcs-badge" style="background:#f3e8ff; color:#6b21a8;">Live HQ</span>
         </div>
         <div id="sh_tx_6555_card" class="tx-blank-white-card" style="margin-top:8px;"></div>
+        <div style="margin-top:8px; display:flex; justify-content:flex-end;">
+          <button type="button" id="sh_hq_send_receipt_req_btn" onclick="window.shRequestTodayReceiptFromHQ('SHOP-01')" style="background:#16a34a; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer;">
+            Tuma Risti ya Leo
+          </button>
+        </div>
       </div>
 
       <div class="card" style="background:#f8fafc; border:2px solid #1e3a8a;">
@@ -2470,7 +2475,7 @@
 
       <div class="card" id="sh_page2_bottom_section" style="background:#f8fafc; border:2px solid #1e3a8a; margin-top:10px;">
         <b style="color:#1e3a8a; font-size:14px;">Historia ya Mahesabu Yaliyofungwa &amp; Kuthibitishwa</b>
-        <div id="sh_closed_shifts_history_bottom" class="auto-bottom-history-scroll" style="margin-top:8px;">
+        <div id="sh_closed_shifts_history_bottom" class="auto-bottom-history-scroll" style="margin-top:8px; max-height:260px; overflow-y:auto;">
           Hakuna historia ya mahesabu yaliyofungwa bado.
         </div>
       </div>
@@ -2510,6 +2515,7 @@
   const SH_RECEIPT_PRINTS_KEY = "tf_shop_receipt_prints_v1";
   const SH_TARGET_CHANGES_KEY = "tf_shop_target_changes_v1";
   const SH_HQ_RECEIPT_QUEUE_KEY = "tf_hq_receipt_requests_v1";
+  const SH_LAST_MIDNIGHT_RESET_KEY = "tf_shop_midnight_reset_v1";
 
   function shGetTodayISO() {
     const d = new Date();
@@ -2521,7 +2527,7 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   }
 
-  // Zuia ufutaji wa historia, stock, mauzo na ripoti
+  // 12: Zuia kufutwa kwa historia, stock, mauzo na ripoti milele
   const _origRemoveItem = localStorage.removeItem.bind(localStorage);
   localStorage.removeItem = function (k) {
     if (/stock|sales|history|report|closed_shifts|pos_live_state/i.test(String(k))) {
@@ -2536,7 +2542,22 @@
     if (typeof window.renderAllPortals === "function") window.renderAllPortals();
   }
 
-  // 1, 2 & 3: Target, Bonus & Kikomo cha mabadiliko mara 3/mwezi
+  // 6: Futa mauzo ya leo kila siku saa 6:00 usiku (00:00) bila kugusa historia ya milele
+  function shCheckMidnightReset() {
+    const now = new Date();
+    const today = shGetTodayISO();
+    const lastReset = localStorage.getItem(SH_LAST_MIDNIGHT_RESET_KEY);
+    const st = window.state || (window.state = {});
+    const salesDate = st.shopTodaySalesDate || today;
+    if (salesDate !== today || (now.getHours() === 0 && lastReset !== today)) {
+      st.shopTodaySales = [];
+      st.shopTodaySalesDate = today;
+      localStorage.setItem(SH_LAST_MIDNIGHT_RESET_KEY, today);
+      shSyncCloud();
+    }
+  }
+
+  // 1, 2 & 3: Target, Bonus (bila connection ya HQ, Vuna pekee) & kikomo mara 3/mwezi
   window.shUpdateTargetAndBonusUI = function () {
     const st = window.state || {};
     const t = st.shopTarget || {};
@@ -2626,7 +2647,7 @@
     }
   });
 
-  // 1, 4, 6, 13, 14: Uza simu -> historia ukurasa wa 2 + HQ approve -> inarudi historia ya miamala iliyofungwa
+  // 1, 4, 6, 13, 14, 17: Uza simu -> mauzo ya siku + funga hesabu + HQ approve -> jedwali la pili ukurasa wa 2
   window.shSellLeftItem = function () {
     const sel = document.getElementById("sh_left_phone_select");
     const itemName = sel ? sel.value : "";
@@ -2655,6 +2676,7 @@
       status: "pending_hq"
     };
 
+    st.shopTodaySalesDate = shGetTodayISO();
     st.shopTodaySales = st.shopTodaySales || [];
     st.shopTodaySales.push(sale);
     st.shopSalesHistory = st.shopSalesHistory || [];
@@ -2674,11 +2696,44 @@
     if (issueReceipt) window.shPrintReceiptWithLimit(sale.id);
   };
 
-  // HQ ku-approve hesabu/risiti -> inarudi ukurasa wa 2 jedwali la pili (historia ya miamala iliyofungwa)
-  window.hqApproveShiftSale = function (saleId) {
+  // 17: Baada ya kutuma HQ, futa mauzo ya siku ya sasa ili yasubiri kesho (bila kufuta historia ya milele)
+  window.shCloseShiftAndSendHQ = function () {
+    const extraName = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
+    const extraAmt = Number(document.getElementById("sh_extra_income_inp")?.value || 0);
+    const note = (document.getElementById("sh_shift_note_inp")?.value || "").trim();
+    if (!extraName || Number.isNaN(extraAmt) || extraAmt < 0) {
+      return alert("Jaza jina la mapato ya ziada na kiasi sahihi.");
+    }
+
+    const st = window.state || {};
+    const today = shGetTodayISO();
+    const todaySales = (st.shopTodaySales || []).filter((s) => s.date === today);
+    const salesTotal = todaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
+
+    const shiftEntry = {
+      id: "SH-" + Date.now(),
+      date: today,
+      salesTotal,
+      extraIncomeName: extraName,
+      extraIncomeAmt: extraAmt,
+      total: salesTotal + extraAmt,
+      note,
+      status: "pending_hq"
+    };
+
+    st.hqPendingApprovals = st.hqPendingApprovals || [];
+    st.hqPendingApprovals.unshift(shiftEntry);
+    st.shopTodaySales = []; // hujifuta baada ya kutuma HQ hadi kesho
+    shSyncCloud();
+    window.shRenderAllShopViews();
+    alert("Hesabu zimetumwa HQ. Mauzo ya leo yamefutwa kusubiri kesho.");
+  };
+
+  // 16: HQ ku-approve -> inarudi ukurasa wa 2 jedwali la pili la hesabu zilizofungwa
+  window.hqApproveShiftSale = function (entryId) {
     const st = window.state || {};
     st.hqPendingApprovals = st.hqPendingApprovals || [];
-    const idx = st.hqPendingApprovals.findIndex((s) => s.id === saleId);
+    const idx = st.hqPendingApprovals.findIndex((s) => s.id === entryId);
     if (idx === -1) return;
     const [approved] = st.hqPendingApprovals.splice(idx, 1);
     approved.status = "approved";
@@ -2701,7 +2756,7 @@
     window.print();
   };
 
-  // 7: Uhakiki wa risiti / mwamala wa simu
+  // 7: Uhakiki wa risiti / mwamala wa simu + ombi la risiti ya leo kutoka HQ
   window.shRequestTodayReceiptFromHQ = function (shopId) {
     const q = JSON.parse(localStorage.getItem(SH_HQ_RECEIPT_QUEUE_KEY) || "[]");
     q.push({ id: "RQ-" + Date.now(), shopId, date: shGetTodayISO(), status: "requested" });
@@ -2727,7 +2782,7 @@
     return true;
   };
 
-  // 8: Kitufe cha Funga Hesabu & Tuma HQ kiwake kijani
+  // 8: Kitufe cha Funga Hesabu & Tuma HQ kiwake kijani akimaliza kujaza
   window.shCheckShiftSendBtnState = function () {
     const nameVal = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
     const amtRaw = document.getElementById("sh_extra_income_inp")?.value;
@@ -2745,8 +2800,17 @@
     }
   });
 
-  // Render zote za ukurasa wa 1 na 2
+  document.addEventListener("click", function (e) {
+    const actBtn = e.target.closest("[data-act]");
+    if (!actBtn) return;
+    const act = actBtn.getAttribute("data-act");
+    if (act === "shSellLeftItem") window.shSellLeftItem();
+    if (act === "harvestShopPhoneBonus") window.harvestShopPhoneBonus();
+    if (act === "shCloseShiftAndSendHQ") window.shCloseShiftAndSendHQ();
+  });
+
   window.shRenderAllShopViews = function () {
+    shCheckMidnightReset();
     const st = window.state || {};
     const today = shGetTodayISO();
     const dateLbl = document.getElementById("sh_today_sold_date_lbl");
@@ -2778,7 +2842,7 @@
     if (pendingBox) {
       const pending = st.hqPendingApprovals || [];
       pendingBox.innerHTML = pending.length
-        ? pending.map((s) => `<div style="padding:5px 0; border-bottom:1px dashed #93c5fd;">${s.date} • <b>${s.itemName}</b> x${s.qty} • TZS ${Number(s.total).toLocaleString("en-US")} (${s.status})</div>`).join("")
+        ? pending.map((s) => `<div style="padding:5px 0; border-bottom:1px dashed #93c5fd;">${s.date} • <b>${s.itemName || s.extraIncomeName || "Hesabu"}</b> • TZS ${Number(s.total || 0).toLocaleString("en-US")} (${s.status})</div>`).join("")
         : `<div style="color:#64748b;">Hakuna hesabu zinazosubiri.</div>`;
     }
 
@@ -2787,12 +2851,14 @@
     if (closedBox) {
       const closed = st.shopClosedHistory || [];
       closedBox.innerHTML = closed.length
-        ? closed.map((s) => `<div style="padding:6px 0; border-bottom:1px solid #cbd5e1;">✅ ${s.date} • <b>${s.itemName}</b> x${s.qty} • TZS ${Number(s.total).toLocaleString("en-US")} (${s.customer})</div>`).join("")
+        ? closed.map((s) => `<div style="padding:6px 0; border-bottom:1px solid #cbd5e1;">✅ ${s.date} • <b>${s.itemName || s.extraIncomeName || "Hesabu"}</b> • TZS ${Number(s.total || 0).toLocaleString("en-US")}</div>`).join("")
         : "Hakuna historia ya mahesabu yaliyofungwa bado.";
+      closedBox.scrollTop = closedBox.scrollHeight;
     }
   };
 
   document.addEventListener("DOMContentLoaded", function () {
+    shCheckMidnightReset();
     window.shPopulatePhoneSelect();
     window.shUpdateTargetAndBonusUI();
     window.shRenderAllShopViews();
