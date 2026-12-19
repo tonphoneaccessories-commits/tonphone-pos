@@ -5761,20 +5761,43 @@
       }
 
       function pullStateFromCloudLive() {
-        if (!sbClient || isPullingRemote) return;
-        try {
-          sbClient
-            .from("pos_live_state")
-            .select("payload, updated_at")
-            .eq("id", MASTER_LIVE_DOC_ID)
-            .maybeSingle()
-            .then(function(res) {
-              if (res && res.data && res.data.payload) {
-                applyIncomingFullState(res.data.payload, true);
-              }
-            }, function() {});
-        } catch (e) {}
-      }
+      function pullStateFromCloudLive() {
+  if (!sbClient || isPullingRemote) return;
+  try {
+    sbClient
+      .from("pos_live_state")
+      .select("payload, updated_at")
+      .eq("id", MASTER_LIVE_DOC_ID)
+      .maybeSingle()
+      .then(function(res) {
+        if (!res || res.error || !res.data || !res.data.payload) return;
+
+        var incomingUpdatedAt = res.data.updated_at || "";
+        if (incomingUpdatedAt && window.__tfLastCloudUpdatedAt === incomingUpdatedAt) {
+          return;
+        }
+        window.__tfLastCloudUpdatedAt = incomingUpdatedAt;
+
+        var payload = res.data.payload;
+        applyIncomingFullState(payload, true);
+
+        if (typeof window.tfPushTargetAndBonusFromHQ === "function") {
+          var target = payload.target || payload.productTarget || {};
+          window.tfPushTargetAndBonusFromHQ({
+            itemName: target.itemName || target.name || payload.targetItem,
+            targetQty: target.qty !== undefined ? target.qty : (target.targetQty !== undefined ? target.targetQty : payload.targetQty),
+            bonusAmt: target.bonusAmt !== undefined ? target.bonusAmt : (target.bonus !== undefined ? target.bonus : payload.bonusAmt),
+            directBonus: payload.directBonus !== undefined ? payload.directBonus : (payload.bonus !== undefined ? payload.bonus : 0),
+            recipient: payload.recipient || "all"
+          });
+        }
+
+        if (typeof window.renderAllPortals === "function") {
+          window.renderAllPortals();
+        }
+      }, function() {});
+  } catch (e) {}
+}
 
       function setupSupabaseRealtimeChannel() {
         if (!sbClient || typeof sbClient.channel !== "function") return;
