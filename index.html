@@ -7639,46 +7639,87 @@ setTimeout(function() {
       });
 
       /* LIVE INPUT UPDATES: Kubadilika muda huohuo unapoandika kwenye kibox cha Jina au Sales Order */
-      document.addEventListener("input", function(ev) {
-        var t = ev.target;
-        if (!t) return;
+var _livePersonSaveTimer = null;
 
-        /* Mabadiliko ya papo hapo ndani ya kibox cha "jina" (HQ) */
-        var liveRole = t.getAttribute("data-live-role") || t.getAttribute("data-live-phone-role");
-        var liveId = t.getAttribute("data-live-id") || t.getAttribute("data-live-phone-id");
-        if (liveRole && liveId) {
-          hqSaveEditedPersonLive(liveRole, liveId, true);
-          return;
-        }
+function updateSalesOrderTotalsDom(prefix, arr, totalId) {
+  var tbodyId = prefix === "adm" ? "adm_so_items_tbody" : "hq_so_items_tbody";
+  var tbody = document.getElementById(tbodyId);
+  var sum = 0;
 
-        /* Mabadiliko ya Sales Order */
-        var prefix = t.getAttribute("data-so-prefix");
-        if (prefix) {
-          var idx = Number(t.getAttribute("data-so-idx") || 0);
-          var field = t.getAttribute("data-so-field");
-          var arr = prefix === "adm" ? admSoRows : soRows;
-          if (arr[idx] && field) {
-            arr[idx][field] = field === "desc" ? t.value : Number(t.value || 0);
-            renderSalesOrderTable(
-              prefix === "adm" ? "adm_so_items_tbody" : "hq_so_items_tbody",
-              arr,
-              prefix === "adm" ? "adm_so_grand_total" : "hq_so_grand_total",
-              prefix
-            );
-          }
-          return;
-        }
+  for (var i = 0; i < arr.length; i++) {
+    var row = arr[i] || {};
+    var lineTotal = Math.max(0, Number(row.qty || 0)) * Math.max(0, Number(row.rate || 0));
+    sum += lineTotal;
+    if (tbody && tbody.rows[i] && tbody.rows[i].cells[3]) {
+      tbody.rows[i].cells[3].textContent = typeof money === "function" ? money(lineTotal) : String(lineTotal);
+    }
+  }
 
-        /* Auto-lookup barcode / code ya accessories */
-        if (t.id === "sh_right_code_inp") autoFillProductByScannedCode(t.value, "sh_right_name_inp", "sh_right_price_inp");
-        if (t.id === "pt_acc_code1_inp") autoFillProductByScannedCode(t.value, "pt_acc_name_inp", "pt_acc_price_inp");
-        if (t.id === "sup_acc_code1_inp") autoFillProductByScannedCode(t.value, "sup_acc_name_inp", "sup_acc_price_inp");
-        if (t.id === "md_universal_entity_search") renderAll();
-      });
+  var totalEl = document.getElementById(totalId);
+  if (totalEl) {
+    totalEl.textContent = typeof money === "function" ? money(sum) : String(sum);
+  }
+}
 
-      document.addEventListener("change", function(ev) {
-        if (ev.target && ev.target.id === "md_universal_role_filter_sel") renderAll();
-      });
+document.addEventListener("input", function(ev) {
+  var t = ev.target && ev.target.closest ? ev.target : null;
+  if (!t) return;
+
+  /* 1. Mabadiliko ya papo hapo ndani ya kibox cha "jina" / simu (HQ) */
+  var liveEl = t.closest("[data-live-role], [data-live-phone-role], [data-live-id], [data-live-phone-id]");
+  if (liveEl) {
+    var liveRole = liveEl.getAttribute("data-live-role") || liveEl.getAttribute("data-live-phone-role");
+    var liveId = liveEl.getAttribute("data-live-id") || liveEl.getAttribute("data-live-phone-id");
+    if (liveRole && liveId && typeof hqSaveEditedPersonLive === "function") {
+      clearTimeout(_livePersonSaveTimer);
+      _livePersonSaveTimer = setTimeout(function() {
+        hqSaveEditedPersonLive(liveRole, liveId, true);
+      }, 180);
+    }
+    return;
+  }
+
+  /* 2. Mabadiliko ya Sales Order (bila kupoteza focus ya cursor) */
+  var soInp = t.closest("[data-so-prefix]");
+  if (soInp) {
+    var prefix = soInp.getAttribute("data-so-prefix");
+    var idx = parseInt(soInp.getAttribute("data-so-idx") || "0", 10);
+    var field = soInp.getAttribute("data-so-field");
+    var arr = prefix === "adm" ? admSoRows : soRows;
+    var totalId = prefix === "adm" ? "adm_so_grand_total" : "hq_so_grand_total";
+
+    if (!isNaN(idx) && arr && arr[idx] && field) {
+      if (field === "desc") {
+        arr[idx].desc = soInp.value;
+      } else if (field === "qty" || field === "rate") {
+        var parsedVal = Number(soInp.value);
+        arr[idx][field] = isNaN(parsedVal) || parsedVal < 0 ? 0 : parsedVal;
+      }
+      updateSalesOrderTotalsDom(prefix, arr, totalId);
+    }
+    return;
+  }
+
+  /* 3. Auto-lookup barcode / code ya accessories */
+  if (typeof autoFillProductByScannedCode === "function") {
+    if (t.id === "sh_right_code_inp") autoFillProductByScannedCode(t.value, "sh_right_name_inp", "sh_right_price_inp");
+    else if (t.id === "pt_acc_code1_inp") autoFillProductByScannedCode(t.value, "pt_acc_name_inp", "pt_acc_price_inp");
+    else if (t.id === "sup_acc_code1_inp") autoFillProductByScannedCode(t.value, "sup_acc_name_inp", "sup_acc_price_inp");
+  }
+
+  /* 4. Utafutaji wa haraka HQ */
+  if (t.id === "md_universal_entity_search" && typeof renderAll === "function") {
+    renderAll();
+  }
+});
+
+document.addEventListener("change", function(ev) {
+  var el = ev.target && ev.target.closest ? ev.target.closest("#md_universal_role_filter_sel") : null;
+  if (el && typeof renderAll === "function") {
+    renderAll();
+  }
+});
+
 
       /* KUANZISHA MFUMO */
       load();
