@@ -8178,7 +8178,7 @@ setTimeout(function() {
         if (ev.target && ev.target.id === "md_universal_role_filter_sel") renderAll();
       });
 
-      /* KUANZISHA MFUMO */
+            /* KUANZISHA MFUMO */
       load();
       var savedLang = readMem(LANG_PREF_KEY);
       if (savedLang) authLang = savedLang;
@@ -8187,8 +8187,43 @@ setTimeout(function() {
       setupSupabaseRealtimeChannel();
       pullStateFromCloudLive();
       setInterval(updateAllSwahiliClocks, 1000);
-      setInterval(pullStateFromCloudLive, 15000);
+      setInterval(pullStateFromCloudLive, 3000);
       updateAllSwahiliClocks();
+
+      /* Daraja salama la HQ -> Duka & Wakala (Live Target, Aina & Bonus) */
+      var __tfLastHqSig = "";
+      function tfSyncHqTargetAndBonusLive() {
+        try {
+          var hq = window.HQ_STATE || window.hqState || null;
+          if (!hq) return;
+          var t = hq.target || hq.productTarget || {};
+          var sig = JSON.stringify([
+            t.itemName || t.name || "",
+            t.qty || t.targetQty || 0,
+            t.bonusAmt || t.bonus || 0,
+            hq.directBonus || 0
+          ]);
+          if (sig !== __tfLastHqSig && typeof window.tfPushTargetAndBonusFromHQ === "function") {
+            __tfLastHqSig = sig;
+            window.tfPushTargetAndBonusFromHQ({
+              itemName: t.itemName || t.name,
+              targetQty: t.qty || t.targetQty,
+              bonusAmt: t.bonusAmt || t.bonus,
+              directBonus: hq.directBonus || 0
+            });
+          }
+          if (typeof window.renderAllPortals === "function") {
+            window.renderAllPortals();
+          }
+        } catch (e) {}
+      }
+
+      setInterval(tfSyncHqTargetAndBonusLive, 2500);
+      window.addEventListener("storage", function (ev) {
+        if (!ev || !ev.key || ev.key.indexOf("tf_") === 0 || ev.key.indexOf("pos_") === 0) {
+          tfSyncHqTargetAndBonusLive();
+        }
+      });
 
       var savedSessRaw = readMem(SESSION_KEY);
       var restored = null;
@@ -8202,10 +8237,13 @@ setTimeout(function() {
         }
       } else {
         document.body.classList.add("auth-centered-mode");
-        document.getElementById("phoneAuthScreen").style.display = "block";
-        renderOuterHqPromoBanner();
+        var authScreen = document.getElementById("phoneAuthScreen");
+        if (authScreen) authScreen.style.display = "block";
+        if (typeof renderOuterHqPromoBanner === "function") renderOuterHqPromoBanner();
       }
+      tfSyncHqTargetAndBonusLive();
     })();
   </script>
 </body>
 </html>
+
