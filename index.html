@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA MADUKA (KURASA 3) — TOLEO LILILOUNGANISHWA KAMILI -->
+    <!-- MFUMO WOTE WA NJE WA MADUKA (KURASA 3) — TOLEO LILILOUNGANISHWA NA KUREKEBISHWA -->
 <div id="shopScanPortalModal">
   <style>
     #shopScanPortalModal .sm-two-pages-slide,
@@ -2637,7 +2637,8 @@
       harvested: false,
       bonusVault: 0,
       monthKey: monthKey(),
-      changesCount: 0
+      changesCount: 0,
+      setAtMs: 0
     },
     todaySold: [],
     salesHistory: [],
@@ -2752,7 +2753,7 @@
   }
 
   function deepHarvestStock(root, outArr, outPrices, depth = 0, seen = new Set()) {
-    if (!root || typeof root !== "object" || depth > 3 || seen.has(root)) return;
+    if (!root || typeof root !== "object" || depth > 4 || seen.has(root)) return;
     seen.add(root);
 
     if (Array.isArray(root)) {
@@ -2778,7 +2779,7 @@
 
     Object.entries(root).forEach(([k, v]) => {
       if ((typeof v === "number" || (typeof v === "string" && /^\d[\d,]*$/.test(v.trim()))) && num(v) >= 500) {
-        if (/price|bei|stock|item|itel|tecno|infinix|samsung|redmi|nokia|iphone|oppo|vivo/i.test(k)) {
+        if (/price|bei|stock|item|itel|tecno|infinix|samsung|redmi|nokia|iphone|oppo|vivo|coroima/i.test(k)) {
           outPrices[norm(k)] = num(v);
         }
       }
@@ -2866,6 +2867,10 @@
         if (lk) looseMap.set(lk, item.price);
       }
     });
+    Object.entries(state.prices || {}).forEach(([k, v]) => {
+      const p = num(v);
+      if (k && p > 0 && !map.has(norm(k))) map.set(norm(k), p);
+    });
     return { map, looseMap };
   }
 
@@ -2902,11 +2907,21 @@
   function syncTargetReachedFromSales() {
     const t = state.target;
     if (!t || t.harvested) return;
-    const todayMatchesQty = state.todaySold
-      .filter((s) => matchesTargetItem(s.name, t.itemName))
+    const setAtMs = num(t.setAtMs);
+    const salesPool = Array.isArray(state.salesHistory) && state.salesHistory.length ? state.salesHistory : state.todaySold;
+    const matchingQty = salesPool
+      .filter((s) => {
+        if (!matchesTargetItem(s.name, t.itemName)) return false;
+        if (setAtMs > 0 && s.id) {
+          const tsMatch = String(s.id).match(/SALE-(\d+)/);
+          if (tsMatch && num(tsMatch[1]) < setAtMs) return false;
+        }
+        return true;
+      })
       .reduce((sum, s) => sum + Math.max(1, num(s.qty) || 1), 0);
-    if (todayMatchesQty > num(t.reachedQty)) {
-      t.reachedQty = todayMatchesQty;
+
+    if (matchingQty > num(t.reachedQty)) {
+      t.reachedQty = matchingQty;
     }
   }
 
@@ -3025,7 +3040,7 @@
     if (hint) {
       hint.innerHTML = unitPrice > 0
         ? `Stock: <b>${item.qty} pc</b> | Bei ya 1: <b style="color:#065f46;">${fmtTZS(unitPrice)}</b>`
-        : `Stock: <b>${item.qty} pc</b> | Bei ya 1: <b style="color:#b91c1c;">TZS 0</b>`;
+        : `Stock: <b>${item.qty} pc</b> | Bei ya 1: <span style="color:#475569;">Weka bei HQ</span>`;
     }
   }
 
@@ -3045,18 +3060,20 @@
       picker.style.display = "block";
       return;
     }
-    picker.innerHTML = matched.slice(0, 40).map((p) => `
+    picker.innerHTML = matched.slice(0, 40).map((p) => {
+      const pPrice = num(p.price) || findPriceForName(p.name, collectPriceMap());
+      return `
       <button type="button" data-tf-fast-pick="${encodeURIComponent(p.name)}"
-        data-tf-price="${num(p.price)}" data-tf-qty="${num(p.qty)}"
+        data-tf-price="${pPrice}" data-tf-qty="${num(p.qty)}"
         style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:9px 10px;border:0;border-bottom:1px solid #e2e8f0;background:#fff;font-size:12.5px;cursor:pointer;">
         <span style="font-weight:700;color:#0f172a;">${p.name}</span>
         <span style="white-space:nowrap;font-weight:700;">
           <span style="color:#1e3a8a;">${p.qty} pc</span>
           <span style="color:#64748b;"> • </span>
-          <span style="color:#065f46;">${fmtTZS(p.price)}</span>
+          <span style="color:#065f46;">${pPrice > 0 ? fmtTZS(pPrice) : "HQ"}</span>
         </span>
-      </button>
-    `).join("");
+      </button>`;
+    }).join("");
     picker.style.display = "block";
 
     const exact = matched.find((p) => norm(p.name) === q) || (matched.length === 1 && q.length >= 2 ? matched[0] : null);
@@ -3118,6 +3135,7 @@
       if (state.target.harvested && num(state.target.targetQty) > 0) {
         state.target.harvested = false;
         state.target.reachedQty = q;
+        state.target.setAtMs = Date.now();
       } else {
         state.target.reachedQty = num(state.target.reachedQty) + q;
       }
@@ -3313,7 +3331,7 @@
 
     const t = state.target;
     const targetQty = Math.max(0, num(t.targetQty));
-    const reachedQty = Math.max(0, num(t.reachedQty));
+    const reachedQty = Math.min(targetQty || Infinity, Math.max(0, num(t.reachedQty)));
     const rem = Math.max(0, targetQty - reachedQty);
     const reachedGoal = targetQty > 0 && reachedQty >= targetQty;
     const canHarvest = reachedGoal && !t.harvested && num(t.bonusAmount) > 0;
@@ -3530,6 +3548,7 @@
     state.target.bonusAmount = Math.max(0, num(bonusAmount));
     state.target.reachedQty = 0;
     state.target.harvested = false;
+    state.target.setAtMs = Date.now();
     state.target.changesCount += 1;
     syncTargetReachedFromSales();
     saveState(true);
