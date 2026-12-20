@@ -2287,8 +2287,42 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI + AMRI YA MAISHA -->
+    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI -->
 <div id="shopScanPortalModal">
+  <style>
+    #shopScanPortalModal .sm-two-pages-slide,
+    #shopScanPortalModal .sm-phone-box,
+    #shopScanPortalModal .sm-acc-box,
+    #shopScanPortalModal .card {
+      position: relative;
+      overflow: visible;
+    }
+    #shopOuterTargetGreenCard {
+      position: relative;
+      z-index: 5;
+      overflow: hidden;
+    }
+    #sh_left_form_fields .choose-combo-wrap {
+      position: relative;
+      overflow: visible;
+      z-index: 20;
+    }
+    #sh_left_phone_picker {
+      display: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 100%;
+      z-index: 40;
+      background: #ffffff;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 8px;
+      max-height: 210px;
+      overflow-y: auto;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+    }
+  </style>
+
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
     <!-- UKURASA 1 WA DUKA -->
     <div class="sm-two-pages-slide" id="shPageOne">
@@ -2323,7 +2357,7 @@
         </div>
       </div>
 
-      <!-- UZA SIMU -->
+      <!-- UZA SIMU (Autocomplete + IMEI hiari + Idadi + Bei ya Kufuli) -->
       <div class="sm-phone-box" style="margin-bottom:10px;">
         <div class="box-head">
           <b style="color:#1e3a8a; font-size:14px;">Uza simu</b>
@@ -2331,11 +2365,12 @@
         </div>
         <div id="sh_left_form_fields">
           <div class="choose-combo-wrap" style="margin-top:6px;">
-            <select id="sh_left_phone_select" class="shop-scan-input" aria-label="Chagua aina ya simu">
-              <option value="">-- Chagua aina ya simu (Stock) --</option>
-            </select>
-            <input id="sh_left_name_inp" type="hidden" />
+            <input id="sh_left_name_inp" class="choose-trigger-field shop-scan-input" type="text" placeholder="Andika aina ya simu (inajivuta automatiki)..." autocomplete="off" />
+            <span class="choose-arrow-badge">&#9662;</span>
+            <div id="sh_left_phone_picker" class="inline-name-picker-box"></div>
+            <input id="sh_left_phone_select" type="hidden" value="" />
           </div>
+          <div id="sh_left_stock_hint" style="margin-top:4px; font-size:11.5px; color:#1e3a8a; font-weight:600;"></div>
           <div class="row" style="margin-top:6px; margin-bottom:0;">
             <input id="sh_left_code_inp" class="shop-scan-input" type="text" inputmode="numeric" placeholder="IMEI 1 (hiari)..." />
             <input id="sh_left_imei2_inp" class="shop-scan-input" type="text" inputmode="numeric" placeholder="IMEI 2 (hiari)..." />
@@ -2552,11 +2587,7 @@
   function enforceLifetimeHistoryLock() {
     LIFETIME_GUARD_KEYS.forEach((fn) => {
       try {
-        Object.defineProperty(window, fn, {
-          configurable: false,
-          writable: false,
-          value: () => false
-        });
+        Object.defineProperty(window, fn, { configurable: false, writable: false, value: () => false });
       } catch {
         window[fn] = () => false;
       }
@@ -2619,51 +2650,74 @@
 
   let state = loadState();
 
-  function collectLiveStock() {
-    const sources = [];
-    const pushArr = (arr) => { if (Array.isArray(arr)) sources.push(...arr); };
-
+  function getLiveStockArrays() {
+    const list = [];
     const g = window.POS_STATE || window.posState || window.appState || {};
-    pushArr(g.stock);
-    pushArr(g.items);
-    pushArr(g.inventory);
-    pushArr(window.shopStock);
-
+    [g.stock, g.items, g.inventory, window.shopStock].forEach((arr) => {
+      if (Array.isArray(arr)) list.push({ ref: arr, source: "global" });
+    });
     try {
       const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "null");
-      if (cloud) {
-        pushArr(cloud.stock);
-        pushArr(cloud.items);
-        pushArr(cloud.shopStock);
-      }
+      if (cloud && Array.isArray(cloud.stock)) list.push({ ref: cloud.stock, source: "cloud" });
     } catch {}
+    if (Array.isArray(state.stock)) list.push({ ref: state.stock, source: "local" });
+    return list;
+  }
 
-    pushArr(state.stock);
-
+  function collectLiveStock() {
     const map = new Map();
-    sources.forEach((raw) => {
-      if (!raw || typeof raw !== "object") return;
-      const name = String(raw.name || raw.itemName || raw.title || raw.model || "").trim();
-      if (!name) return;
-      const code = String(raw.code || raw.barcode || raw.sku || raw.imei || "").trim();
-      const cat = norm(raw.type || raw.category || raw.kind || raw.group || "");
-      const isPhone =
-        raw.isPhone === true ||
-        /phone|simu|mobile|handset|smartphone/i.test(cat) ||
-        Boolean(raw.imei1 || raw.imei);
-      const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
-      const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice));
-      const key = code ? `${norm(code)}|${norm(name)}` : norm(name);
-      const prev = map.get(key);
-      map.set(key, {
-        name,
-        code,
-        type: isPhone ? "phone" : "accessory",
-        qty: prev ? Math.max(prev.qty, qty) : qty,
-        price: price || (prev ? prev.price : 0)
+    getLiveStockArrays().forEach(({ ref }) => {
+      ref.forEach((raw) => {
+        if (!raw || typeof raw !== "object") return;
+        const name = String(raw.name || raw.itemName || raw.title || raw.model || "").trim();
+        if (!name) return;
+        const code = String(raw.code || raw.barcode || raw.sku || raw.imei || "").trim();
+        const cat = norm(raw.type || raw.category || raw.kind || raw.group || "");
+        const isPhone =
+          raw.isPhone === true ||
+          /phone|simu|mobile|handset|smartphone/i.test(cat) ||
+          Boolean(raw.imei1 || raw.imei);
+        const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
+        const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice));
+        const key = code ? `${norm(code)}|${norm(name)}` : norm(name);
+        const prev = map.get(key);
+        map.set(key, {
+          name,
+          code,
+          type: isPhone ? "phone" : "accessory",
+          qty: prev ? Math.max(prev.qty, qty) : qty,
+          price: price || (prev ? prev.price : 0)
+        });
       });
     });
     return Array.from(map.values());
+  }
+
+  function deductStockEverywhere(itemName, code, soldQty) {
+    const q = Math.max(1, num(soldQty) || 1);
+    const targetName = norm(itemName);
+    const targetCode = norm(code);
+
+    getLiveStockArrays().forEach(({ ref, source }) => {
+      ref.forEach((raw) => {
+        if (!raw || typeof raw !== "object") return;
+        const rawName = norm(raw.name || raw.itemName || raw.title || raw.model || "");
+        const rawCode = norm(raw.code || raw.barcode || raw.sku || raw.imei || "");
+        const match = (targetName && rawName === targetName) || (targetCode && rawCode === targetCode);
+        if (!match) return;
+        const field = ["qty", "stock", "balance", "count"].find((k) => raw[k] !== undefined);
+        if (field) raw[field] = Math.max(0, num(raw[field]) - q);
+        else raw.qty = 0;
+
+        if (source === "cloud") {
+          try {
+            const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "{}");
+            cloud.stock = ref;
+            localStorage.setItem("pos_live_state", JSON.stringify(cloud));
+          } catch {}
+        }
+      });
+    });
   }
 
   function saveState(broadcast = true) {
@@ -2692,13 +2746,11 @@
       state.target.reachedQty = 0;
       state.target.harvested = false;
     }
-
     if (state.lastDailyResetDate !== tISO) {
       state.todaySold = [];
       state.lastDailyResetDate = tISO;
       saveState(false);
     }
-
     const monthlyTag = `${mKey}-30-06`;
     if (now.getDate() === 30 && now.getHours() >= 6 && state.lastMonthlyBonusReset !== monthlyTag) {
       state.target.bonusVault = 0;
@@ -2709,7 +2761,6 @@
     }
   }
 
-  // HQ ikibadilisha target/bonus: overwrite (max 3/mwezi)
   window.tfSetTargetFromHQ = function (itemName, targetQty, bonusAmount) {
     runScheduledResets();
     if (state.target.changesCount >= 3) {
@@ -2736,11 +2787,72 @@
   window.tfSendAgentBonusHQ = function (agentId, amount, mode = "overwrite") {
     const val = Math.max(0, num(amount));
     window.directBonuses = window.directBonuses || {};
-    window.directBonuses[agentId] = mode === "add"
-      ? num(window.directBonuses[agentId]) + val
-      : val;
+    window.directBonuses[agentId] = mode === "add" ? num(window.directBonuses[agentId]) + val : val;
     return window.directBonuses[agentId];
   };
+
+  function syncLeftPhonePrice(phoneObj) {
+    const priceInp = document.getElementById("sh_left_price_inp");
+    const qtyInp = document.getElementById("sh_left_qty_inp");
+    const hint = document.getElementById("sh_left_stock_hint");
+    const hiddenSel = document.getElementById("sh_left_phone_select");
+    if (!phoneObj) {
+      if (hint) hint.textContent = "";
+      return;
+    }
+    const qty = Math.max(1, num(qtyInp?.value) || 1);
+    const unitPrice = num(phoneObj.price);
+    if (hiddenSel) hiddenSel.value = phoneObj.name;
+    if (priceInp) {
+      priceInp.dataset.unitPrice = String(unitPrice);
+      priceInp.value = String(unitPrice * qty);
+    }
+    if (hint) {
+      hint.textContent = `Stock iliyopo: ${phoneObj.qty} pc | Bei ya 1: ${fmtTZS(unitPrice)}`;
+    }
+  }
+
+  function renderPhonePicker(filterText = "") {
+    const picker = document.getElementById("sh_left_phone_picker");
+    const inp = document.getElementById("sh_left_name_inp");
+    if (!picker || !inp) return;
+    const q = norm(filterText);
+    const phones = collectLiveStock().filter((p) => p.type === "phone" && (!q || norm(p.name).includes(q)));
+    if (!phones.length) {
+      picker.innerHTML = `<div style="padding:8px 10px; font-size:12px; color:#64748b;">Hakuna simu inayofanana na "${filterText}".</div>`;
+      picker.style.display = "block";
+      return;
+    }
+    picker.innerHTML = phones
+      .map(
+        (p) => `<button type="button" data-phone-pick="${encodeURIComponent(p.name)}" style="display:flex; justify-content:space-between; width:100%; text-align:left; padding:8px 10px; border:0; border-bottom:1px solid #e2e8f0; background:#fff; font-size:12.5px; cursor:pointer;">
+          <span><b>${p.name}</b></span>
+          <span style="color:#0f766e; font-weight:700;">${p.qty} pc</span>
+        </button>`
+      )
+      .join("");
+    picker.style.display = "block";
+  }
+
+  function autoFillAccessoryFromStock() {
+    const codeInp = document.getElementById("sh_right_code_inp");
+    const nameInp = document.getElementById("sh_right_name_inp");
+    const priceInp = document.getElementById("sh_right_price_inp");
+    if (!codeInp) return;
+    const q = norm(codeInp.value);
+    if (!q) {
+      if (nameInp) nameInp.value = "";
+      if (priceInp) priceInp.value = "";
+      return;
+    }
+    const match =
+      collectLiveStock().find((s) => s.code && norm(s.code) === q) ||
+      collectLiveStock().find((s) => norm(s.name).includes(q));
+    if (match) {
+      if (nameInp) nameInp.value = match.name;
+      if (priceInp) priceInp.value = String(match.price || 0);
+    }
+  }
 
   function recordSale({ channel, item, qty, price, customerName, imei1 = "", imei2 = "", actionType = "Uza" }) {
     const cleanCustomer = String(customerName || "").trim();
@@ -2753,11 +2865,9 @@
     const stockItem = liveStock.find(
       (s) => norm(s.name) === norm(item.name) || (item.code && norm(s.code) === norm(item.code))
     );
-    if (stockItem) {
-      if (stockItem.qty < q) return alert("Stock haitoshi kwa idadi hii.");
-      stockItem.qty -= q;
-      state.stock = liveStock;
-    }
+    if (stockItem && stockItem.qty < q) return alert("Stock haitoshi kwa idadi hii.");
+
+    deductStockEverywhere(stockItem ? stockItem.name : item.name, stockItem ? stockItem.code : item.code, q);
 
     const sale = {
       id: `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2777,13 +2887,13 @@
 
     state.todaySold.push(sale);
     state.salesHistory.unshift(sale);
-
     if (state.target.itemName && norm(sale.name) === norm(state.target.itemName)) {
       state.target.reachedQty += q;
     }
 
     saveState(true);
     renderAll();
+    if (typeof window.renderAllPortals === "function") window.renderAllPortals();
     return sale;
   }
 
@@ -2810,7 +2920,6 @@
       !state.target.harvested &&
       state.target.bonusAmount > 0;
     if (!canHarvest) return;
-
     isHarvestingNow = true;
     state.target.bonusVault = num(state.target.bonusVault) + num(state.target.bonusAmount);
     state.target.harvested = true;
@@ -2830,7 +2939,6 @@
 
     const todaySalesTotal = state.todaySold.reduce((sum, s) => sum + num(s.total), 0);
     const errors = [];
-
     if (!agent) errors.push("Chagua au andika jina la wakala.");
     if (!ALLOWED_NETWORKS.includes(norm(network))) errors.push("Mtandao haukubaliki.");
     if (dateVal !== todayISO()) errors.push("Tarehe ya risiti si ya siku uliyouza.");
@@ -2905,49 +3013,6 @@
     renderAll();
   };
 
-  function populatePhoneDropdown() {
-    const sel = document.getElementById("sh_left_phone_select");
-    const nameInp = document.getElementById("sh_left_name_inp");
-    const priceInp = document.getElementById("sh_left_price_inp");
-    if (!sel) return;
-
-    const phones = collectLiveStock().filter((s) => s.type === "phone");
-    const current = sel.value;
-    sel.innerHTML = `<option value="">-- Chagua aina ya simu (Stock) --</option>`;
-    phones.forEach((p) => {
-      const opt = document.createElement("option");
-      opt.value = p.name;
-      opt.textContent = `${p.name} (${p.qty} pc)`;
-      opt.dataset.price = String(p.price || 0);
-      sel.appendChild(opt);
-    });
-    if (current && phones.some((p) => p.name === current)) sel.value = current;
-    const chosen = sel.selectedOptions[0];
-    if (nameInp) nameInp.value = sel.value || "";
-    if (priceInp) priceInp.value = chosen ? (chosen.dataset.price || "0") : "";
-  }
-
-  function autoFillAccessoryFromStock() {
-    const codeInp = document.getElementById("sh_right_code_inp");
-    const nameInp = document.getElementById("sh_right_name_inp");
-    const priceInp = document.getElementById("sh_right_price_inp");
-    if (!codeInp) return;
-
-    const q = norm(codeInp.value);
-    if (!q) {
-      if (nameInp) nameInp.value = "";
-      if (priceInp) priceInp.value = "";
-      return;
-    }
-    const match =
-      collectLiveStock().find((s) => s.code && norm(s.code) === q) ||
-      collectLiveStock().find((s) => norm(s.name).includes(q));
-    if (match) {
-      if (nameInp) nameInp.value = match.name;
-      if (priceInp) priceInp.value = String(match.price || 0);
-    }
-  }
-
   function populateAgentList() {
     const sel = document.getElementById("sh_tx_agent_select");
     if (!sel) return;
@@ -2973,9 +3038,14 @@
   function renderAll() {
     enforceLifetimeHistoryLock();
     runScheduledResets();
-    populatePhoneDropdown();
     autoFillAccessoryFromStock();
     populateAgentList();
+
+    const currentPhoneName = document.getElementById("sh_left_name_inp")?.value || "";
+    if (currentPhoneName) {
+      const match = collectLiveStock().find((p) => p.type === "phone" && norm(p.name) === norm(currentPhoneName));
+      if (match) syncLeftPhonePrice(match);
+    }
 
     const t = state.target;
     const rem = Math.max(0, num(t.targetQty) - num(t.reachedQty));
@@ -3037,16 +3107,44 @@
     updateShiftSubmitButton();
   }
 
-  document.addEventListener("change", (e) => {
-    if (e.target && e.target.id === "sh_left_phone_select") populatePhoneDropdown();
-    if (["sh_extra_income_name_inp", "sh_extra_income_inp"].includes(e.target?.id)) updateShiftSubmitButton();
+  document.addEventListener("focusin", (e) => {
+    if (e.target && e.target.id === "sh_left_name_inp") renderPhonePicker(e.target.value);
   });
+
   document.addEventListener("input", (e) => {
-    if (e.target && e.target.id === "sh_right_code_inp") autoFillAccessoryFromStock();
+    if (!e.target) return;
+    if (e.target.id === "sh_left_name_inp") renderPhonePicker(e.target.value);
+    if (e.target.id === "sh_left_qty_inp") {
+      const name = document.getElementById("sh_left_name_inp")?.value || "";
+      const match = collectLiveStock().find((p) => p.type === "phone" && norm(p.name) === norm(name));
+      if (match) syncLeftPhonePrice(match);
+    }
+    if (e.target.id === "sh_right_code_inp") autoFillAccessoryFromStock();
+    if (["sh_extra_income_name_inp", "sh_extra_income_inp"].includes(e.target.id)) updateShiftSubmitButton();
+  });
+
+  document.addEventListener("change", (e) => {
     if (["sh_extra_income_name_inp", "sh_extra_income_inp"].includes(e.target?.id)) updateShiftSubmitButton();
   });
 
   document.addEventListener("click", (e) => {
+    const pickBtn = e.target.closest("[data-phone-pick]");
+    if (pickBtn) {
+      const name = decodeURIComponent(pickBtn.dataset.phonePick || "");
+      const inp = document.getElementById("sh_left_name_inp");
+      const picker = document.getElementById("sh_left_phone_picker");
+      if (inp) inp.value = name;
+      if (picker) picker.style.display = "none";
+      const match = collectLiveStock().find((p) => p.type === "phone" && norm(p.name) === norm(name));
+      syncLeftPhonePrice(match);
+      return;
+    }
+
+    if (!e.target.closest("#sh_left_form_fields .choose-combo-wrap")) {
+      const picker = document.getElementById("sh_left_phone_picker");
+      if (picker) picker.style.display = "none";
+    }
+
     const btn = e.target.closest("[data-act]");
     if (!btn) return;
     const act = btn.dataset.act;
@@ -3056,14 +3154,15 @@
     if (act === "shCloseShiftAndSendHQ") closeShiftAndSendHQ();
 
     if (act === "shSellLeftItem") {
-      const name = document.getElementById("sh_left_phone_select")?.value || "";
+      const name = (document.getElementById("sh_left_name_inp")?.value || "").trim();
       const imei1 = document.getElementById("sh_left_code_inp")?.value || "";
       const imei2 = document.getElementById("sh_left_imei2_inp")?.value || "";
       const customerName = document.getElementById("sh_left_customer_inp")?.value || "";
       const qty = document.getElementById("sh_left_qty_inp")?.value || "1";
-      const price = document.getElementById("sh_left_price_inp")?.value || "0";
-      if (!name) return alert("Chagua aina ya simu kwanza.");
-      recordSale({ channel: "phone", item: { name }, qty, price, customerName, imei1, imei2, actionType: "Uza" });
+      const priceInp = document.getElementById("sh_left_price_inp");
+      const unitPrice = num(priceInp?.dataset?.unitPrice || priceInp?.value);
+      if (!name) return alert("Chagua au andika aina ya simu kwanza.");
+      recordSale({ channel: "phone", item: { name }, qty, price: unitPrice, customerName, imei1, imei2, actionType: "Uza" });
     }
 
     if (act === "shSellRightItem") {
@@ -3099,14 +3198,10 @@
           salesHistory: Array.from(new Map(
             [...(incoming.salesHistory || []), ...(state.salesHistory || [])].map((x) => [x.id, x])
           ).values()),
-          target: {
-            ...state.target,
-            ...(incoming.target || {}),
-            bonusVault: keepVault
-          }
+          target: { ...state.target, ...(incoming.target || {}), bonusVault: keepVault }
         };
         renderAll();
-      } else if (ev.data?.type === "SHOP_LIVE_SYNC") {
+      } else if (ev.data?.type === "TF_PHONE_STOCK_DEDUCTED") {
         renderAll();
       }
     };
@@ -3119,6 +3214,8 @@
     }
   });
 
+  window.addEventListener("tf:shop-live-sync", () => renderAll());
+
   window.tfSyncShopCatalogFromHQ = function ({ stock, agents }) {
     if (Array.isArray(stock)) state.stock = stock;
     if (Array.isArray(agents)) state.agents = agents;
@@ -3126,22 +3223,8 @@
     renderAll();
   };
 
-  ["renderAll", "renderAllPortals"].forEach((fn) => {
-    if (typeof window[fn] === "function" && !window[fn]._tfPortalHooked) {
-      const orig = window[fn];
-      const wrapped = function (...args) {
-        const res = orig.apply(this, args);
-        renderAll();
-        return res;
-      };
-      wrapped._tfPortalHooked = true;
-      window[fn] = wrapped;
-    }
-  });
-
   setInterval(() => {
     runScheduledResets();
-    populatePhoneDropdown();
     autoFillAccessoryFromStock();
   }, 2000);
 
