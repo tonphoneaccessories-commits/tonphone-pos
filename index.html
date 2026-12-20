@@ -2345,7 +2345,7 @@
             </div>
           </div>
           <div class="img-style-right-col">
-            <div id="sh_hongera_wreath_box" class="hongera-wreath-banner">
+            <div id="sh_hongera_wreath_box" class="hongera-wreath-banner" style="display:none;">
               🌸 HONGERA 🌸<br>🏆 Bingwa wa Target! 🎉
             </div>
             <button type="button" id="sh_vuna_bonus_btn" class="red-vuna-pill-btn" data-act="harvestShopPhoneBonus" disabled aria-disabled="true">Vuna</button>
@@ -2869,6 +2869,10 @@
     return { map, looseMap };
   }
 
+  function looseKeyMatches(a, b) {
+    return a && b && (a.includes(b) || b.includes(a));
+  }
+
   function findPriceForName(name, priceMaps) {
     const { map, looseMap } = priceMaps || collectPriceMap();
     const key = norm(name);
@@ -2885,8 +2889,25 @@
     return 0;
   }
 
-  function looseKeyMatches(a, b) {
-    return a && b && (a.includes(b) || b.includes(a));
+  function matchesTargetItem(saleName, targetItemName) {
+    const target = norm(targetItemName);
+    if (!target || target === "zote" || target === "all") return true;
+    const sale = norm(saleName);
+    if (sale === target || sale.includes(target) || target.includes(sale)) return true;
+    const tLoose = normLoose(targetItemName);
+    const sLoose = normLoose(saleName);
+    return Boolean(tLoose && sLoose && (sLoose === tLoose || sLoose.includes(tLoose) || tLoose.includes(sLoose)));
+  }
+
+  function syncTargetReachedFromSales() {
+    const t = state.target;
+    if (!t || t.harvested) return;
+    const todayMatchesQty = state.todaySold
+      .filter((s) => matchesTargetItem(s.name, t.itemName))
+      .reduce((sum, s) => sum + Math.max(1, num(s.qty) || 1), 0);
+    if (todayMatchesQty > num(t.reachedQty)) {
+      t.reachedQty = todayMatchesQty;
+    }
   }
 
   function deductStockEverywhere(itemName, soldQty) {
@@ -2936,13 +2957,17 @@
         ...cloud,
         stock: state.stock,
         prices: { ...(cloud.prices || {}), ...(window.hqPriceMap || {}), ...state.prices },
+        target: state.target,
         hqProfitTable: state.hqProfitTable,
         pendingShifts: state.pendingShifts,
         receiptClaims: state.receiptClaims
       }));
     } catch {}
 
-    if (broadcast && bc) bc.postMessage({ type: "STATE_SYNC", payload: state });
+    if (broadcast && bc) {
+      bc.postMessage({ type: "STATE_SYNC", payload: state });
+      bc.postMessage({ type: "TF_TARGET_PROGRESS_SYNC", payload: state.target });
+    }
     if (window.supabase && typeof window.pushStateToCloudLive === "function") {
       window.pushStateToCloudLive(state);
     }
@@ -2981,25 +3006,26 @@
     if (track && target) track.scrollTo({ left: target.offsetLeft, behavior: "smooth" });
   }
 
-  function syncLeftPhonePrice(phoneObj) {
+  function showLivePriceAndQty(item, forceQty) {
     const priceInp = document.getElementById("sh_left_price_inp");
     const qtyInp = document.getElementById("sh_left_qty_inp");
     const hint = document.getElementById("sh_left_stock_hint");
     const hiddenSel = document.getElementById("sh_left_phone_select");
-    if (!phoneObj) return;
+    if (!item) return;
 
-    const unitPrice = num(phoneObj.price) || findPriceForName(phoneObj.name, collectPriceMap());
-    const qty = Math.max(1, num(qtyInp?.value) || 1);
+    const unitPrice = num(item.price) || findPriceForName(item.name, collectPriceMap());
+    const qty = Math.max(1, num(forceQty ?? qtyInp?.value) || 1);
 
-    if (hiddenSel) hiddenSel.value = phoneObj.name;
+    if (hiddenSel) hiddenSel.value = item.name;
     if (priceInp) {
       priceInp.dataset.unitPrice = String(unitPrice);
-      priceInp.value = String(unitPrice * qty);
+      priceInp.value = unitPrice > 0 ? String(unitPrice * qty) : "";
+      priceInp.placeholder = unitPrice > 0 ? fmtTZS(unitPrice * qty) : "Bei Elekezi (TZS)";
     }
     if (hint) {
-      hint.textContent = unitPrice > 0
-        ? `Stock: ${phoneObj.qty} pc | Bei ya 1: ${fmtTZS(unitPrice)}`
-        : `Stock: ${phoneObj.qty} pc | Bei ya 1: TZS 0 (Weka bei HQ)`;
+      hint.innerHTML = unitPrice > 0
+        ? `Stock: <b>${item.qty} pc</b> | Bei ya 1: <b style="color:#065f46;">${fmtTZS(unitPrice)}</b>`
+        : `Stock: <b>${item.qty} pc</b> | Bei ya 1: <b style="color:#b91c1c;">TZS 0</b>`;
     }
   }
 
@@ -3021,13 +3047,20 @@
     }
     picker.innerHTML = matched.slice(0, 40).map((p) => `
       <button type="button" data-tf-fast-pick="${encodeURIComponent(p.name)}"
-        data-tf-price="${p.price}" data-tf-qty="${p.qty}"
-        style="display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:9px 10px;border:0;border-bottom:1px solid #e2e8f0;background:#fff;font-size:12.5px;cursor:pointer;">
-        <span><b>${p.name}</b></span>
-        <span style="color:#0f766e;font-weight:700;white-space:nowrap;">${p.qty} pc • ${fmtTZS(p.price)}</span>
+        data-tf-price="${num(p.price)}" data-tf-qty="${num(p.qty)}"
+        style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:9px 10px;border:0;border-bottom:1px solid #e2e8f0;background:#fff;font-size:12.5px;cursor:pointer;">
+        <span style="font-weight:700;color:#0f172a;">${p.name}</span>
+        <span style="white-space:nowrap;font-weight:700;">
+          <span style="color:#1e3a8a;">${p.qty} pc</span>
+          <span style="color:#64748b;"> • </span>
+          <span style="color:#065f46;">${fmtTZS(p.price)}</span>
+        </span>
       </button>
     `).join("");
     picker.style.display = "block";
+
+    const exact = matched.find((p) => norm(p.name) === q) || (matched.length === 1 && q.length >= 2 ? matched[0] : null);
+    if (exact) showLivePriceAndQty(exact);
   }
 
   function autoFillAccessoryFromStock() {
@@ -3080,9 +3113,16 @@
 
     state.todaySold.push(sale);
     state.salesHistory.unshift(sale);
-    if (state.target.itemName && normLoose(sale.name) === normLoose(state.target.itemName)) {
-      state.target.reachedQty += q;
+
+    if (matchesTargetItem(sale.name, state.target.itemName)) {
+      if (state.target.harvested && num(state.target.targetQty) > 0) {
+        state.target.harvested = false;
+        state.target.reachedQty = q;
+      } else {
+        state.target.reachedQty = num(state.target.reachedQty) + q;
+      }
     }
+    syncTargetReachedFromSales();
 
     saveState(true);
     renderAll();
@@ -3107,6 +3147,7 @@
   };
 
   function harvestBonus() {
+    syncTargetReachedFromSales();
     const canHarvest =
       state.target.targetQty > 0 &&
       state.target.reachedQty >= state.target.targetQty &&
@@ -3256,6 +3297,7 @@
     runScheduledResets();
     autoFillAccessoryFromStock();
     populateAgentList();
+    syncTargetReachedFromSales();
 
     const catalog = window.tfGetConnectedHQStock();
     renderBoxesStrip(catalog);
@@ -3266,24 +3308,30 @@
         catalog.find((p) => norm(p.name) === norm(currentPhoneName)) ||
         catalog.find((p) => normLoose(p.name) === normLoose(currentPhoneName)) ||
         { name: currentPhoneName, qty: 0, price: findPriceForName(currentPhoneName, collectPriceMap()) };
-      syncLeftPhonePrice(match);
+      showLivePriceAndQty(match);
     }
 
     const t = state.target;
-    const rem = Math.max(0, num(t.targetQty) - num(t.reachedQty));
-    const canHarvest = t.targetQty > 0 && t.reachedQty >= t.targetQty && !t.harvested && t.bonusAmount > 0;
+    const targetQty = Math.max(0, num(t.targetQty));
+    const reachedQty = Math.max(0, num(t.reachedQty));
+    const rem = Math.max(0, targetQty - reachedQty);
+    const reachedGoal = targetQty > 0 && reachedQty >= targetQty;
+    const canHarvest = reachedGoal && !t.harvested && num(t.bonusAmount) > 0;
 
     const setText = (id, val) => {
       const el = document.getElementById(id);
       if (el) el.textContent = val;
     };
     setText("sh_tb_item_name", t.itemName || "Zote");
-    setText("sh_tb_target_qty", String(t.targetQty || 0));
-    setText("sh_tb_reached_qty", String(t.reachedQty || 0));
+    setText("sh_tb_target_qty", String(targetQty));
+    setText("sh_tb_reached_qty", String(reachedQty));
     setText("sh_tb_rem_qty", String(rem));
     setText("sh_tb_bonus_amt", fmtTZS(t.bonusAmount || 0));
     setBonusVaultText(t.bonusVault || 0);
     setText("sh_today_sold_date_lbl", todayISO());
+
+    const hongeraBox = document.getElementById("sh_hongera_wreath_box");
+    if (hongeraBox) hongeraBox.style.display = reachedGoal ? "block" : "none";
 
     const vunaBtn = document.getElementById("sh_vuna_bonus_btn");
     if (vunaBtn) {
@@ -3354,7 +3402,7 @@
       const match =
         catalog.find((p) => norm(p.name) === norm(e.target.value)) ||
         { name: e.target.value, qty: 0, price: findPriceForName(e.target.value, collectPriceMap()) };
-      syncLeftPhonePrice(match);
+      showLivePriceAndQty(match);
     }
     if (e.target.id === "sh_left_qty_inp") {
       const name = document.getElementById("sh_left_name_inp")?.value || "";
@@ -3362,7 +3410,7 @@
       const match =
         catalog.find((p) => norm(p.name) === norm(name)) ||
         { name, qty: 0, price: findPriceForName(name, collectPriceMap()) };
-      syncLeftPhonePrice(match);
+      showLivePriceAndQty(match, e.target.value);
     }
     if (e.target.id === "sh_right_code_inp") autoFillAccessoryFromStock();
     if (["sh_extra_income_name_inp", "sh_extra_income_inp"].includes(e.target.id)) updateShiftSubmitButton();
@@ -3379,20 +3427,11 @@
       e.stopPropagation();
       const name = decodeURIComponent(pickBtn.dataset.tfFastPick || "");
       const unitPrice = num(pickBtn.dataset.tfPrice) || findPriceForName(name, collectPriceMap());
-      const qtyInp = document.getElementById("sh_left_qty_inp");
-      const priceInp = document.getElementById("sh_left_price_inp");
+      const qty = num(pickBtn.dataset.tfQty);
       const nameInp = document.getElementById("sh_left_name_inp");
-      const selInp = document.getElementById("sh_left_phone_select");
-      const hint = document.getElementById("sh_left_stock_hint");
       const picker = document.getElementById("sh_left_phone_picker");
-      const q = Math.max(1, num(qtyInp?.value) || 1);
       if (nameInp) nameInp.value = name;
-      if (selInp) selInp.value = name;
-      if (priceInp) {
-        priceInp.dataset.unitPrice = String(unitPrice);
-        priceInp.value = String(unitPrice * q);
-      }
-      if (hint) hint.textContent = `Stock: ${pickBtn.dataset.tfQty || 0} pc | Bei ya 1: ${fmtTZS(unitPrice)}`;
+      showLivePriceAndQty({ name, qty, price: unitPrice });
       if (picker) picker.style.display = "none";
       return;
     }
@@ -3453,6 +3492,7 @@
         const keepVault = isHarvestingNow
           ? Math.max(num(state.target.bonusVault), num(incoming?.target?.bonusVault))
           : num(state.target.bonusVault);
+        const keepReached = Math.max(num(state.target.reachedQty), num(incoming?.target?.reachedQty));
         state = {
           ...state,
           ...incoming,
@@ -3461,7 +3501,12 @@
           salesHistory: Array.from(new Map(
             [...(incoming.salesHistory || []), ...(state.salesHistory || [])].map((x) => [x.id, x])
           ).values()),
-          target: { ...state.target, ...(incoming.target || {}), bonusVault: keepVault }
+          target: {
+            ...state.target,
+            ...(incoming.target || {}),
+            reachedQty: incoming?.target?.harvested ? 0 : keepReached,
+            bonusVault: keepVault
+          }
         };
         renderAll();
       }
@@ -3486,6 +3531,7 @@
     state.target.reachedQty = 0;
     state.target.harvested = false;
     state.target.changesCount += 1;
+    syncTargetReachedFromSales();
     saveState(true);
     renderAll();
     return { ok: true, remainingChanges: 3 - state.target.changesCount };
@@ -3571,7 +3617,7 @@
       const p = findPriceForName(currentName, collectPriceMap());
       if (p > 0) {
         const match = window.tfGetConnectedHQStock().find((x) => norm(x.name) === norm(currentName)) || { name: currentName, qty: 0, price: p };
-        syncLeftPhonePrice(match);
+        showLivePriceAndQty(match);
       }
     }
   }, 1500);
