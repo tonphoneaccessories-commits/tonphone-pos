@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI -->
+    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI + KIZUIZI CHA SIMU KIMETATULIWA -->
 <div id="shopScanPortalModal">
   <style>
     #shopScanPortalModal .sm-two-pages-slide,
@@ -2305,7 +2305,7 @@
     #sh_left_form_fields .choose-combo-wrap {
       position: relative;
       overflow: visible;
-      z-index: 20;
+      z-index: 30;
     }
     #sh_left_phone_picker {
       display: none;
@@ -2313,13 +2313,13 @@
       left: 0;
       right: 0;
       top: 100%;
-      z-index: 40;
+      z-index: 60;
       background: #ffffff;
       border: 1.5px solid #1d4ed8;
       border-radius: 8px;
-      max-height: 210px;
+      max-height: 230px;
       overflow-y: auto;
-      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
     }
   </style>
 
@@ -2357,7 +2357,7 @@
         </div>
       </div>
 
-      <!-- UZA SIMU (Autocomplete + IMEI hiari + Idadi + Bei ya Kufuli) -->
+      <!-- UZA SIMU (Inajivuta moja kwa moja kutoka viboksi vya stock HQ) -->
       <div class="sm-phone-box" style="margin-bottom:10px;">
         <div class="box-head">
           <b style="color:#1e3a8a; font-size:14px;">Uza simu</b>
@@ -2365,7 +2365,7 @@
         </div>
         <div id="sh_left_form_fields">
           <div class="choose-combo-wrap" style="margin-top:6px;">
-            <input id="sh_left_name_inp" class="choose-trigger-field shop-scan-input" type="text" placeholder="Andika aina ya simu (inajivuta automatiki)..." autocomplete="off" />
+            <input id="sh_left_name_inp" class="choose-trigger-field shop-scan-input" type="text" placeholder="Andika jina la simu (inajinasa automatiki)..." autocomplete="off" />
             <span class="choose-arrow-badge">&#9662;</span>
             <div id="sh_left_phone_picker" class="inline-name-picker-box"></div>
             <input id="sh_left_phone_select" type="hidden" value="" />
@@ -2653,17 +2653,22 @@
   function getLiveStockArrays() {
     const list = [];
     const g = window.POS_STATE || window.posState || window.appState || {};
-    [g.stock, g.items, g.inventory, window.shopStock].forEach((arr) => {
+    [g.stock, g.items, g.inventory, window.shopStock, window.branchStock].forEach((arr) => {
       if (Array.isArray(arr)) list.push({ ref: arr, source: "global" });
     });
     try {
       const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "null");
-      if (cloud && Array.isArray(cloud.stock)) list.push({ ref: cloud.stock, source: "cloud" });
+      if (cloud) {
+        [cloud.stock, cloud.items, cloud.shopStock].forEach((arr) => {
+          if (Array.isArray(arr)) list.push({ ref: arr, source: "cloud" });
+        });
+      }
     } catch {}
     if (Array.isArray(state.stock)) list.push({ ref: state.stock, source: "local" });
     return list;
   }
 
+  // Soma bidhaa/simu zote zilizo kwenye viboksi vya stock HQ bila kuchuja kwa ukali kupita kiasi
   function collectLiveStock() {
     const map = new Map();
     getLiveStockArrays().forEach(({ ref }) => {
@@ -2673,23 +2678,37 @@
         if (!name) return;
         const code = String(raw.code || raw.barcode || raw.sku || raw.imei || "").trim();
         const cat = norm(raw.type || raw.category || raw.kind || raw.group || "");
-        const isPhone =
-          raw.isPhone === true ||
-          /phone|simu|mobile|handset|smartphone/i.test(cat) ||
-          Boolean(raw.imei1 || raw.imei);
+        const isAccessory = /acc|accessory|charger|cable|earphone|cover|case|glass|usb|powerbank/i.test(cat);
         const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
         const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice));
-        const key = code ? `${norm(code)}|${norm(name)}` : norm(name);
+        const key = norm(name);
         const prev = map.get(key);
         map.set(key, {
           name,
-          code,
-          type: isPhone ? "phone" : "accessory",
+          code: code || (prev ? prev.code : ""),
+          type: isAccessory ? "accessory" : "phone",
           qty: prev ? Math.max(prev.qty, qty) : qty,
           price: price || (prev ? prev.price : 0)
         });
       });
     });
+
+    // Fallback: soma viboksi vya stock vilivyojazwa kwenye DOM na HQ
+    document.querySelectorAll("[data-stock-name], [data-item-name]").forEach((el) => {
+      const name = String(el.dataset.stockName || el.dataset.itemName || "").trim();
+      if (!name) return;
+      const key = norm(name);
+      if (!map.has(key)) {
+        map.set(key, {
+          name,
+          code: String(el.dataset.code || "").trim(),
+          type: "phone",
+          qty: Math.max(0, num(el.dataset.qty || el.dataset.stock)),
+          price: Math.max(0, num(el.dataset.price))
+        });
+      }
+    });
+
     return Array.from(map.values());
   }
 
@@ -2817,17 +2836,18 @@
     const inp = document.getElementById("sh_left_name_inp");
     if (!picker || !inp) return;
     const q = norm(filterText);
-    const phones = collectLiveStock().filter((p) => p.type === "phone" && (!q || norm(p.name).includes(q)));
+    const all = collectLiveStock();
+    const phones = all.filter((p) => !q || norm(p.name).includes(q));
     if (!phones.length) {
-      picker.innerHTML = `<div style="padding:8px 10px; font-size:12px; color:#64748b;">Hakuna simu inayofanana na "${filterText}".</div>`;
+      picker.innerHTML = `<div style="padding:8px 10px; font-size:12px; color:#64748b;">Hakuna bidhaa/simu inayofanana na "${filterText}".</div>`;
       picker.style.display = "block";
       return;
     }
     picker.innerHTML = phones
       .map(
-        (p) => `<button type="button" data-phone-pick="${encodeURIComponent(p.name)}" style="display:flex; justify-content:space-between; width:100%; text-align:left; padding:8px 10px; border:0; border-bottom:1px solid #e2e8f0; background:#fff; font-size:12.5px; cursor:pointer;">
+        (p) => `<button type="button" data-phone-pick="${encodeURIComponent(p.name)}" style="display:flex; justify-content:space-between; width:100%; text-align:left; padding:9px 10px; border:0; border-bottom:1px solid #e2e8f0; background:#fff; font-size:12.5px; cursor:pointer;">
           <span><b>${p.name}</b></span>
-          <span style="color:#0f766e; font-weight:700;">${p.qty} pc</span>
+          <span style="color:#0f766e; font-weight:700;">${p.qty} pc • ${fmtTZS(p.price)}</span>
         </button>`
       )
       .join("");
@@ -3043,7 +3063,7 @@
 
     const currentPhoneName = document.getElementById("sh_left_name_inp")?.value || "";
     if (currentPhoneName) {
-      const match = collectLiveStock().find((p) => p.type === "phone" && norm(p.name) === norm(currentPhoneName));
+      const match = collectLiveStock().find((p) => norm(p.name) === norm(currentPhoneName));
       if (match) syncLeftPhonePrice(match);
     }
 
@@ -3116,7 +3136,7 @@
     if (e.target.id === "sh_left_name_inp") renderPhonePicker(e.target.value);
     if (e.target.id === "sh_left_qty_inp") {
       const name = document.getElementById("sh_left_name_inp")?.value || "";
-      const match = collectLiveStock().find((p) => p.type === "phone" && norm(p.name) === norm(name));
+      const match = collectLiveStock().find((p) => norm(p.name) === norm(name));
       if (match) syncLeftPhonePrice(match);
     }
     if (e.target.id === "sh_right_code_inp") autoFillAccessoryFromStock();
@@ -3135,7 +3155,7 @@
       const picker = document.getElementById("sh_left_phone_picker");
       if (inp) inp.value = name;
       if (picker) picker.style.display = "none";
-      const match = collectLiveStock().find((p) => p.type === "phone" && norm(p.name) === norm(name));
+      const match = collectLiveStock().find((p) => norm(p.name) === norm(name));
       syncLeftPhonePrice(match);
       return;
     }
