@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI + HARAKA + AMRI YA MAISHA -->
+    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI + VIBOKSI LIVE + HQ -->
 <div id="shopScanPortalModal">
   <style>
     #shopScanPortalModal .sm-two-pages-slide,
@@ -2357,7 +2357,7 @@
         </div>
       </div>
 
-      <!-- UZA SIMU (Inajivuta papo hapo kutoka stock HQ + historia + bei ya kufuli) -->
+      <!-- UZA SIMU -->
       <div class="sm-phone-box" style="margin-bottom:10px;">
         <div class="box-head">
           <b style="color:#1e3a8a; font-size:14px;">Uza simu</b>
@@ -2579,28 +2579,6 @@
     return Number.isFinite(n) ? n : 0;
   };
 
-  // AMRI YA MAISHA: Zuia ufutaji wa historia, mauzo, stock, na ripoti milele (bila kufuta historia)
-  const LIFETIME_GUARD_KEYS = [
-    "deleteStock", "clearSalesHistory", "wipeReports", "resetStock",
-    "deleteHistory", "clearHistory", "resetDailySales", "purgeSales"
-  ];
-  function enforceLifetimeHistoryLock() {
-    LIFETIME_GUARD_KEYS.forEach((fn) => {
-      try {
-        Object.defineProperty(window, fn, { configurable: false, writable: false, value: () => false });
-      } catch {
-        window[fn] = () => false;
-      }
-    });
-  }
-  enforceLifetimeHistoryLock();
-
-  const origRemoveItem = localStorage.removeItem.bind(localStorage);
-  localStorage.removeItem = function (k) {
-    if (k === STORAGE_KEY || /history|sales|stock|report/i.test(String(k))) return;
-    return origRemoveItem(k);
-  };
-
   let isHarvestingNow = false;
   let isApplyingVaultText = false;
 
@@ -2650,6 +2628,46 @@
 
   let state = loadState();
 
+  // Soma bidhaa moja kwa moja kutoka viboksi vya Ukurasa wa 2 (#sh_50_categories_strip) + HQ
+  function readBoxesStock() {
+    const map = new Map();
+    const strip = document.getElementById("sh_50_categories_strip");
+    if (!strip) return [];
+
+    strip.querySelectorAll(":scope > div, .sh-box, .box-card, [class*='box']").forEach((box) => {
+      const txt = (box.textContent || "").trim();
+      if (!txt || /wazi/i.test(txt) && !/zimebaki/i.test(txt)) return;
+
+      const lines = txt.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      const joined = lines.join(" ");
+      const nameMatch = joined.match(/^\d+\.\s*([^Z]+?)(?=\s*Zilizouzwa|\s*Zimebaki|$)/i);
+      const rawName = (nameMatch ? nameMatch[1] : lines[0] || "").replace(/^\d+\.\s*/, "").replace(/\.\.\.$/, "").trim();
+      if (!rawName || /^box\s*#?\d+/i.test(rawName)) return;
+
+      const remMatch = joined.match(/Zimebaki[:\s]*(\d+)/i);
+      const soldMatch = joined.match(/Zilizouzwa[:\s]*(\d+)/i);
+      const priceMatch = joined.match(/TZS\s*([\d,]+)/i);
+
+      const remQty = remMatch ? num(remMatch[1]) : 0;
+      const soldQty = soldMatch ? num(soldMatch[1]) : 0;
+      const price = priceMatch ? num(priceMatch[1]) : 0;
+
+      const key = norm(rawName);
+      const prev = map.get(key);
+      map.set(key, {
+        name: rawName,
+        code: "",
+        qty: prev ? Math.max(prev.qty, remQty) : remQty,
+        soldQty: prev ? Math.max(prev.soldQty, soldQty) : soldQty,
+        price: price || (prev ? prev.price : 0),
+        type: "phone",
+        boxEl: box
+      });
+    });
+
+    return Array.from(map.values());
+  }
+
   function getLiveStockArrays() {
     const list = [];
     const g = window.POS_STATE || window.posState || window.appState || window.state || {};
@@ -2657,106 +2675,52 @@
       if (Array.isArray(arr)) list.push({ ref: arr, source: "global" });
     });
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        const rawStr = localStorage.getItem(key);
-        if (!rawStr || (rawStr[0] !== "{" && rawStr[0] !== "[")) continue;
-        const parsed = JSON.parse(rawStr);
-        if (Array.isArray(parsed)) {
-          list.push({ ref: parsed, source: key });
-        } else if (parsed && typeof parsed === "object") {
-          [parsed.stock, parsed.items, parsed.shopStock].forEach((arr) => {
-            if (Array.isArray(arr)) list.push({ ref: arr, source: key });
-          });
-          if (parsed.shops && typeof parsed.shops === "object") {
-            Object.values(parsed.shops).forEach((sh) => {
-              if (sh && Array.isArray(sh.stock)) list.push({ ref: sh.stock, source: key });
-            });
-          }
-        }
-      }
+      const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "null");
+      if (cloud && Array.isArray(cloud.stock)) list.push({ ref: cloud.stock, source: "pos_live_state" });
     } catch {}
     if (Array.isArray(state.stock)) list.push({ ref: state.stock, source: "local" });
     return list;
   }
 
-  // Vuta stock na historia zote zilizowahi kusomana kwa spidi bila kizuizi
   function tfHarvestAllStockAndHistory() {
     const found = new Map();
 
-    const addItem = (raw, defaultType = "phone") => {
+    const addItem = (raw) => {
       if (!raw) return;
-      if (typeof raw === "string") {
-        const name = raw.trim();
-        if (!name || name.length < 2) return;
-        const k = norm(name);
-        if (!found.has(k)) found.set(k, { name, code: "", qty: 0, price: 0, type: defaultType });
-        return;
-      }
-      if (typeof raw !== "object") return;
-      const name = String(
-        raw.name || raw.itemName || raw.title || raw.model || raw.productName || raw.phoneName || ""
-      ).trim();
+      const name = String(raw.name || raw.itemName || raw.title || raw.model || raw.productName || "").trim();
       if (!name) return;
-      const code = String(raw.code || raw.barcode || raw.sku || raw.imei || raw.imei1 || "").trim();
-      const cat = norm(raw.type || raw.category || raw.kind || raw.group || "");
-      const isAcc = /acc|accessory|charger|cable|earphone|cover|case|glass|usb|powerbank/i.test(cat);
-      const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count ?? raw.available));
-      const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice ?? raw.amount));
-      const k = norm(name);
-      const prev = found.get(k);
-      found.set(k, {
+      const key = norm(name);
+      const prev = found.get(key);
+      const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
+      const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice));
+      found.set(key, {
         name,
-        code: code || (prev ? prev.code : ""),
+        code: String(raw.code || raw.sku || raw.imei || prev?.code || "").trim(),
         qty: prev ? Math.max(prev.qty, qty) : qty,
-        price: price || (prev ? prev.price : 0),
-        type: isAcc ? "accessory" : (prev ? prev.type : defaultType)
+        price: price || prev?.price || 0,
+        type: "phone"
       });
     };
 
-    getLiveStockArrays().forEach(({ ref }) => {
-      ref.forEach((it) => addItem(it, "phone"));
-    });
+    // 1. Kipaumbele cha kwanza: viboksi vya stoku vilivyo kwenye skrini
+    readBoxesStock().forEach(addItem);
 
-    [...(state.todaySold || []), ...(state.salesHistory || [])].forEach((s) => {
-      addItem({ name: s.name, code: s.code, qty: 0, price: s.unitPrice, type: s.channel || "phone" });
-    });
-
-    document.querySelectorAll(
-      "#sh_today_sold_big_box, #sh_daily_sales_history_bottom, #sh_top_stock_tbody tr, [data-stock-name], [data-item-name], [data-stock-item]"
-    ).forEach((el) => {
-      const dsName = el.dataset?.stockName || el.dataset?.itemName || el.dataset?.stockItem;
-      if (dsName) {
-        addItem({
-          name: dsName,
-          code: el.dataset?.code || "",
-          qty: el.dataset?.qty || el.dataset?.stock || 0,
-          price: el.dataset?.price || 0
-        });
-        return;
-      }
-      const txt = (el.textContent || "").trim();
-      if (!txt || txt.length < 3 || /hakuna historia|hakuna bidhaa/i.test(txt)) return;
-      const m = txt.match(/([A-Za-z0-9][A-Za-z0-9\s\-_\/.+]{2,40})/);
-      if (m) addItem(m[1].trim(), "phone");
-    });
+    // 2. Vyanzo vya HQ na state
+    getLiveStockArrays().forEach(({ ref }) => ref.forEach(addItem));
 
     return Array.from(found.values());
   }
 
-  function deductStockEverywhere(itemName, code, soldQty) {
+  function deductStockEverywhere(itemName, soldQty) {
     const q = Math.max(1, num(soldQty) || 1);
     const targetName = norm(itemName);
-    const targetCode = norm(code);
 
+    // Punguza kwenye arrays za HQ / cloud / local
     getLiveStockArrays().forEach(({ ref, source }) => {
       ref.forEach((raw) => {
         if (!raw || typeof raw !== "object") return;
         const rawName = norm(raw.name || raw.itemName || raw.title || raw.model || "");
-        const rawCode = norm(raw.code || raw.barcode || raw.sku || raw.imei || "");
-        const match = (targetName && rawName === targetName) || (targetCode && rawCode === targetCode);
-        if (!match) return;
+        if (rawName !== targetName) return;
         const field = ["qty", "stock", "balance", "count"].find((k) => raw[k] !== undefined);
         if (field) raw[field] = Math.max(0, num(raw[field]) - q);
         else raw.qty = 0;
@@ -2770,10 +2734,19 @@
         }
       });
     });
+
+    // Punguza papo hapo kwenye viboksi vya skrini (#sh_50_categories_strip)
+    readBoxesStock().forEach((b) => {
+      if (norm(b.name) !== targetName || !b.boxEl) return;
+      const nextRem = Math.max(0, num(b.qty) - q);
+      const nextSold = num(b.soldQty) + q;
+      b.boxEl.innerHTML = b.boxEl.innerHTML
+        .replace(/(Zimebaki[:\s]*)\d+/i, `$1${nextRem}`)
+        .replace(/(Zilizouzwa[:\s]*)\d+/i, `$1${nextSold}`);
+    });
   }
 
   function saveState(broadcast = true) {
-    enforceLifetimeHistoryLock();
     const liveStock = tfHarvestAllStockAndHistory();
     if (liveStock.length) state.stock = liveStock;
     try {
@@ -2843,6 +2816,21 @@
     return window.directBonuses[agentId];
   };
 
+  // Futa historia ya simu zilizorekodiwa ili kuanza upya safi
+  window.tfResetShopSalesHistoryForFreshStart = function () {
+    state.todaySold = [];
+    state.salesHistory = [];
+    state.printLog = {};
+    state.target.reachedQty = 0;
+    state.target.harvested = false;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+    if (bc) bc.postMessage({ type: "STATE_SYNC", payload: state });
+    renderAll();
+    return true;
+  };
+
   function syncLeftPhonePrice(phoneObj) {
     const priceInp = document.getElementById("sh_left_price_inp");
     const qtyInp = document.getElementById("sh_left_qty_inp");
@@ -2890,7 +2878,7 @@
       <button type="button" data-tf-fast-pick="${encodeURIComponent(p.name)}"
         data-tf-price="${p.price}" data-tf-qty="${p.qty}"
         style="display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:9px 10px;border:0;border-bottom:1px solid #e2e8f0;background:#fff;font-size:12.5px;cursor:pointer;">
-        <span><b>${p.name}</b>${p.code ? ` <small style="color:#64748b;">(${p.code})</small>` : ""}</span>
+        <span><b>${p.name}</b></span>
         <span style="color:#0f766e;font-weight:700;white-space:nowrap;">${p.qty} pc • ${fmtTZS(p.price)}</span>
       </button>
     `).join("");
@@ -2925,12 +2913,10 @@
     if (unitPrice <= 0) return alert("Bei ya bidhaa haijapatikana kwenye stock.");
 
     const liveStock = tfHarvestAllStockAndHistory();
-    const stockItem = liveStock.find(
-      (s) => norm(s.name) === norm(item.name) || (item.code && norm(s.code) === norm(item.code))
-    );
+    const stockItem = liveStock.find((s) => norm(s.name) === norm(item.name));
     if (stockItem && stockItem.qty < q) return alert("Stock haitoshi kwa idadi hii.");
 
-    deductStockEverywhere(stockItem ? stockItem.name : item.name, stockItem ? stockItem.code : item.code, q);
+    deductStockEverywhere(stockItem ? stockItem.name : item.name, q);
 
     const sale = {
       id: `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3099,7 +3085,6 @@
   }
 
   function renderAll() {
-    enforceLifetimeHistoryLock();
     runScheduledResets();
     autoFillAccessoryFromStock();
     populateAgentList();
@@ -3277,8 +3262,6 @@
           ).values()),
           target: { ...state.target, ...(incoming.target || {}), bonusVault: keepVault }
         };
-        renderAll();
-      } else if (ev.data?.type === "TF_PHONE_STOCK_DEDUCTED") {
         renderAll();
       }
     };
