@@ -2540,6 +2540,9 @@
   const fmtTZS = (n) => `TZS ${Number(n || 0).toLocaleString("en-US")}`;
   const norm = (s) => String(s || "").trim().toLowerCase();
 
+  let isHarvestingNow = false;
+  let isApplyingVaultText = false;
+
   // 12. Ulinzi wa kudumu: usifute historia, stock, mauzo, wala ripoti milele
   function lockPermanentDeletionGuards() {
     for (const fnName of ["deleteStock", "clearSalesHistory", "wipeReports", "resetStock"]) {
@@ -2577,10 +2580,13 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : {};
+      const target = { ...defaultState.target, ...(parsed.target || {}) };
+      // Usiruhusu bonusVault ijazwe na bonusAmount ikiwa bado haijavunwa
+      if (typeof target.bonusVault !== "number") target.bonusVault = 0;
       return {
         ...defaultState,
         ...parsed,
-        target: { ...defaultState.target, ...(parsed.target || {}) }
+        target
       };
     } catch {
       return JSON.parse(JSON.stringify(defaultState));
@@ -2654,6 +2660,18 @@
     return state.target.bonusAmount;
   };
 
+  // Direct bonus ya wakala: chaguo-msingi ni overwrite ('add' pekee ndiyo hujumlisha)
+  window.tfSendAgentBonusHQ = function (agentId, amount, mode = "overwrite") {
+    const val = Math.max(0, Number(amount || 0));
+    window.directBonuses = window.directBonuses || {};
+    if (mode === "add") {
+      window.directBonuses[agentId] = Number(window.directBonuses[agentId] || 0) + val;
+    } else {
+      window.directBonuses[agentId] = val;
+    }
+    return window.directBonuses[agentId];
+  };
+
   function recordSale({ channel, item, qty, price, customerName, imei1 = "", imei2 = "", actionType = "Uza" }) {
     const cleanCustomer = String(customerName || "").trim();
     if (!cleanCustomer) return alert("Tafadhali andika jina la mteja kwanza.");
@@ -2722,11 +2740,13 @@
       state.target.bonusAmount > 0;
     if (!canHarvest) return;
 
+    isHarvestingNow = true;
     state.target.bonusVault = Number(state.target.bonusVault || 0) + Number(state.target.bonusAmount || 0);
     state.target.harvested = true;
     state.target.reachedQty = 0;
     saveState(true);
     renderAll();
+    isHarvestingNow = false;
   }
 
   function claimReceiptHQ() {
@@ -2855,6 +2875,14 @@
     if (prev) sel.value = prev;
   }
 
+  function setBonusVaultText(val) {
+    const el = document.getElementById("sh_bonus_box_val");
+    if (!el) return;
+    isApplyingVaultText = true;
+    el.textContent = fmtTZS(val);
+    isApplyingVaultText = false;
+  }
+
   function renderAll() {
     runScheduledResets();
     populatePhoneDropdown();
@@ -2873,8 +2901,7 @@
     setText("sh_tb_reached_qty", String(t.reachedQty || 0));
     setText("sh_tb_rem_qty", String(rem));
     setText("sh_tb_bonus_amt", fmtTZS(t.bonusAmount || 0));
-    // Kibox cha Bonus kinasoma bonusVault pekee (hakijivuni chenyewe)
-    setText("sh_bonus_box_val", fmtTZS(t.bonusVault || 0));
+    setBonusVaultText(t.bonusVault || 0);
     setText("sh_today_sold_date_lbl", todayISO());
 
     const vunaBtn = document.getElementById("sh_vuna_bonus_btn");
@@ -2964,8 +2991,9 @@
   const bonusBoxEl = document.getElementById("sh_bonus_box_val");
   if (bonusBoxEl) {
     new MutationObserver(() => {
+      if (isApplyingVaultText) return;
       const expected = fmtTZS(state.target.bonusVault || 0);
-      if (bonusBoxEl.textContent !== expected) bonusBoxEl.textContent = expected;
+      if (bonusBoxEl.textContent !== expected) setBonusVaultText(state.target.bonusVault || 0);
     }).observe(bonusBoxEl, { childList: true, characterData: true, subtree: true });
   }
 
@@ -2974,7 +3002,9 @@
       if (ev.data?.type === "STATE_SYNC" && ev.data.payload) {
         const incoming = ev.data.payload;
         // Hifadhi bonusVault ya ndani isifutwe na payload ya zamani ya HQ
-        const keepVault = Math.max(Number(state.target.bonusVault || 0), Number(incoming?.target?.bonusVault || 0));
+        const keepVault = isHarvestingNow
+          ? Math.max(Number(state.target.bonusVault || 0), Number(incoming?.target?.bonusVault || 0))
+          : Number(state.target.bonusVault || 0);
         state = {
           ...state,
           ...incoming,
@@ -3001,7 +3031,6 @@
   renderAll();
 })();
 </script>
-
 
     <!-- MFUMO WA NJE WA WAKALA WA MAUZO -->
     <div id="staffPortalModal">
