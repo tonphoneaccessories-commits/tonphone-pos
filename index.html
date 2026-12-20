@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI + VIBOKSI LIVE + HQ -->
+    <!-- MFUMO WOTE WA NJE WA MADUKA (KURASA 3) — TOLEO LILILOUNGANISHWA KAMILI -->
 <div id="shopScanPortalModal">
   <style>
     #shopScanPortalModal .sm-two-pages-slide,
@@ -2321,10 +2321,13 @@
       overflow-y: auto;
       box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
     }
+    #sh_left_lock_icon {
+      display: none !important;
+    }
   </style>
 
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
-    <!-- UKURASA 1 WA DUKA -->
+    <!-- UKURASA 1 -->
     <div class="sm-two-pages-slide" id="shPageOne">
       <div class="sm-page-top-arrow-row" style="justify-content:flex-end;">
         <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopRightPage2" aria-label="Nenda ukurasa wa pili">&#8594;</button>
@@ -2357,7 +2360,6 @@
         </div>
       </div>
 
-      <!-- UZA SIMU -->
       <div class="sm-phone-box" style="margin-bottom:10px;">
         <div class="box-head">
           <b style="color:#1e3a8a; font-size:14px;">Uza simu</b>
@@ -2379,8 +2381,8 @@
           <div class="row" style="margin-top:6px; margin-bottom:8px;">
             <input id="sh_left_qty_inp" class="shop-scan-input" type="number" min="1" step="1" value="1" placeholder="Idadi" />
             <div style="position:relative; flex:1;">
-              <input id="sh_left_price_inp" class="shop-scan-input" type="number" min="0" readonly tabindex="-1" placeholder="Bei Elekezi (TZS)" style="padding-right:32px;" />
-              <span title="Bei imefungwa kutoka stock" style="position:absolute; right:8px; top:50%; transform:translateY(-50%);">&#128274;</span>
+              <input id="sh_left_price_inp" class="shop-scan-input" type="number" min="0" readonly tabindex="-1" placeholder="Bei Elekezi (TZS)" />
+              <span id="sh_left_lock_icon" aria-hidden="true">&#128274;</span>
             </div>
           </div>
           <button type="button" class="b-green" data-act="shSellLeftItem">Uza</button>
@@ -2388,7 +2390,6 @@
         <div id="sh_left_receipt_box" class="in-box-receipt-panel"></div>
       </div>
 
-      <!-- UZA ACCESSORIES -->
       <div class="sm-acc-box" style="margin-bottom:10px;">
         <div class="box-head">
           <b style="color:#065f46; font-size:14px;">Uza accessories (Scan Code Chap)</b>
@@ -2401,7 +2402,6 @@
           </div>
           <div class="choose-combo-wrap" style="margin-top:6px;">
             <input id="sh_right_name_inp" class="choose-trigger-field" type="text" readonly tabindex="-1" placeholder="Jina la accessory (linasoma automatiki)..." autocomplete="off" />
-            <span class="choose-arrow-badge">&#128274;</span>
           </div>
           <input id="sh_right_customer_inp" class="shop-scan-input" type="text" placeholder="Jina la mteja (lazima)..." style="margin-top:6px;" required />
           <div class="row" style="margin-top:6px; margin-bottom:8px;">
@@ -2460,7 +2460,7 @@
       </div>
     </div>
 
-    <!-- UKURASA 2 WA DUKA -->
+    <!-- UKURASA 2 -->
     <div class="sm-two-pages-slide" id="shPageTwo">
       <div class="sm-page-top-arrow-row" style="justify-content:space-between;">
         <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopLeftPage1" aria-label="Rudi ukurasa wa kwanza">&#8592;</button>
@@ -2494,7 +2494,7 @@
           <button type="button" id="sh_toggle_daily_stats_btn" class="green-daily-stats-btn" data-act="toggleShopDailyStatsPanel">
             Muhtasari wa Mauzo • Hela Aliyoingiza • Tarehe ya Kuanza Kazi
           </button>
-          <div id="sh_daily_stats_breakdown_panel" class="shop-daily-breakdown-panel"></div>
+          <div id="sh_daily_stats_breakdown_panel" class="shop-daily-breakdown-panel" style="display:none; margin-top:8px;"></div>
         </div>
       </div>
 
@@ -2534,7 +2534,7 @@
       </div>
     </div>
 
-    <!-- UKURASA WA 3 WA DUKA -->
+    <!-- UKURASA 3 -->
     <div class="sm-two-pages-slide" id="shPageThree">
       <div class="sm-page-top-arrow-row" style="justify-content:flex-start;">
         <button type="button" class="black-scroll-arrow-btn" data-act="scrollShopRightPage2" aria-label="Rudi ukurasa wa pili">&#8592;</button>
@@ -2565,9 +2565,14 @@
 
 <script>
 (function () {
+  if (window.__TF_SHOP_PORTAL_BOUND__) return;
+  window.__TF_SHOP_PORTAL_BOUND__ = true;
+
   const ALLOWED_NETWORKS = ["m-pesa", "mpesa", "mix by yas", "airtel money", "halopesa", "azam pesa"];
   const STORAGE_KEY = "tf_shop_portal_v1_state";
+  const CLOUD_KEY = "pos_live_state";
   const BC_NAME = "tf_shop_hq_sync_channel";
+  const BAD_STOCK_PATTERN = /(tecnik|tcecno|tecno)/i;
   const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(BC_NAME) : null;
 
   const todayISO = () => new Date().toISOString().slice(0, 10);
@@ -2579,6 +2584,27 @@
     return Number.isFinite(n) ? n : 0;
   };
 
+  function tfLifetimeImmortalLock() {
+    const guards = [
+      "deleteStock", "clearSalesHistory", "wipeReports", "resetStock",
+      "deleteHistory", "clearHistory", "resetDailySales", "purgeSales"
+    ];
+    guards.forEach((fn) => {
+      try {
+        Object.defineProperty(window, fn, { configurable: false, writable: false, value: () => false });
+      } catch {
+        window[fn] = () => false;
+      }
+    });
+  }
+  tfLifetimeImmortalLock();
+
+  const origRemove = localStorage.removeItem.bind(localStorage);
+  localStorage.removeItem = function (k) {
+    if (k === STORAGE_KEY || k === CLOUD_KEY || /history|sales|stock|report|shift|tx|receipt/i.test(String(k))) return;
+    return origRemove(k);
+  };
+
   let isHarvestingNow = false;
   let isApplyingVaultText = false;
 
@@ -2587,7 +2613,7 @@
     stock: [],
     agents: [],
     target: {
-      itemName: "",
+      itemName: "ITEL 2160",
       targetQty: 0,
       reachedQty: 0,
       bonusAmount: 0,
@@ -2600,6 +2626,7 @@
     salesHistory: [],
     pendingShifts: [],
     closedShiftsHistory: [],
+    hqProfitTable: [],
     receiptClaims: [],
     printLog: {},
     lastDailyResetDate: todayISO(),
@@ -2619,6 +2646,7 @@
         salesHistory: Array.isArray(parsed.salesHistory) ? parsed.salesHistory : [],
         pendingShifts: Array.isArray(parsed.pendingShifts) ? parsed.pendingShifts : [],
         closedShiftsHistory: Array.isArray(parsed.closedShiftsHistory) ? parsed.closedShiftsHistory : [],
+        hqProfitTable: Array.isArray(parsed.hqProfitTable) ? parsed.hqProfitTable : [],
         target
       };
     } catch {
@@ -2628,7 +2656,67 @@
 
   let state = loadState();
 
-  // Soma bidhaa moja kwa moja kutoka viboksi vya Ukurasa wa 2 (#sh_50_categories_strip) + HQ
+  function purgeMistypedStockEntry() {
+    try {
+      if (Array.isArray(state.stock)) {
+        state.stock = state.stock.filter((x) => !BAD_STOCK_PATTERN.test(String(x?.name || x?.model || "")));
+      }
+      if (state.target && BAD_STOCK_PATTERN.test(String(state.target.itemName || ""))) {
+        state.target.itemName = "ITEL 2160";
+      }
+      const cloudRaw = localStorage.getItem(CLOUD_KEY);
+      if (cloudRaw) {
+        const cloud = JSON.parse(cloudRaw);
+        if (Array.isArray(cloud.stock)) {
+          cloud.stock = cloud.stock.filter((x) => !BAD_STOCK_PATTERN.test(String(x?.name || x?.model || "")));
+          localStorage.setItem(CLOUD_KEY, JSON.stringify(cloud));
+        }
+      }
+    } catch {}
+
+    const strip = document.getElementById("sh_50_categories_strip");
+    if (strip) {
+      strip.querySelectorAll(":scope > div, .sh-box, .box-card, [class*='box']").forEach((box, idx) => {
+        if (BAD_STOCK_PATTERN.test(box.textContent || "")) {
+          box.innerHTML = `<div>Box #${idx + 1}</div><div>Wazi</div><div>0 pc</div>`;
+        }
+      });
+    }
+    const nameInp = document.getElementById("sh_left_name_inp");
+    if (nameInp && BAD_STOCK_PATTERN.test(nameInp.value)) nameInp.value = "";
+  }
+  purgeMistypedStockEntry();
+
+  function collectPriceMap() {
+    const map = new Map();
+    const put = (name, price) => {
+      const p = num(price);
+      if (!name || p <= 0) return;
+      map.set(norm(name), p);
+    };
+    const g = window.POS_STATE || window.posState || window.appState || window.state || {};
+    [g.prices, g.priceMap, g.hqPrices, g.shopPrices, window.hqPriceMap].forEach((obj) => {
+      if (obj && typeof obj === "object") Object.entries(obj).forEach(([k, v]) => put(k, v));
+    });
+    try {
+      const cloud = JSON.parse(localStorage.getItem(CLOUD_KEY) || "null");
+      if (cloud && Array.isArray(cloud.stock)) {
+        cloud.stock.forEach((s) => put(s.name || s.model || s.title, s.price ?? s.sellPrice ?? s.unitPrice));
+      }
+    } catch {}
+    (state.stock || []).forEach((s) => put(s.name, s.price));
+    return map;
+  }
+
+  function findPriceForName(name, priceMap) {
+    const key = norm(name);
+    if (priceMap.has(key)) return priceMap.get(key);
+    for (const [k, v] of priceMap.entries()) {
+      if (k.includes(key) || key.includes(k)) return v;
+    }
+    return 0;
+  }
+
   function readBoxesStock() {
     const map = new Map();
     const strip = document.getElementById("sh_50_categories_strip");
@@ -2636,30 +2724,25 @@
 
     strip.querySelectorAll(":scope > div, .sh-box, .box-card, [class*='box']").forEach((box) => {
       const txt = (box.textContent || "").trim();
-      if (!txt || /wazi/i.test(txt) && !/zimebaki/i.test(txt)) return;
-
+      if (!txt || (/wazi/i.test(txt) && !/zimebaki/i.test(txt))) return;
       const lines = txt.split(/\n+/).map((l) => l.trim()).filter(Boolean);
       const joined = lines.join(" ");
       const nameMatch = joined.match(/^\d+\.\s*([^Z]+?)(?=\s*Zilizouzwa|\s*Zimebaki|$)/i);
       const rawName = (nameMatch ? nameMatch[1] : lines[0] || "").replace(/^\d+\.\s*/, "").replace(/\.\.\.$/, "").trim();
-      if (!rawName || /^box\s*#?\d+/i.test(rawName)) return;
+      if (!rawName || /^box\s*#?\d+/i.test(rawName) || BAD_STOCK_PATTERN.test(rawName)) return;
 
       const remMatch = joined.match(/Zimebaki[:\s]*(\d+)/i);
       const soldMatch = joined.match(/Zilizouzwa[:\s]*(\d+)/i);
       const priceMatch = joined.match(/TZS\s*([\d,]+)/i);
-
-      const remQty = remMatch ? num(remMatch[1]) : 0;
-      const soldQty = soldMatch ? num(soldMatch[1]) : 0;
-      const price = priceMatch ? num(priceMatch[1]) : 0;
 
       const key = norm(rawName);
       const prev = map.get(key);
       map.set(key, {
         name: rawName,
         code: "",
-        qty: prev ? Math.max(prev.qty, remQty) : remQty,
-        soldQty: prev ? Math.max(prev.soldQty, soldQty) : soldQty,
-        price: price || (prev ? prev.price : 0),
+        qty: prev ? Math.max(prev.qty, num(remMatch?.[1])) : num(remMatch?.[1]),
+        soldQty: prev ? Math.max(prev.soldQty, num(soldMatch?.[1])) : num(soldMatch?.[1]),
+        price: num(priceMatch?.[1]) || prev?.price || 0,
         type: "phone",
         boxEl: box
       });
@@ -2675,39 +2758,37 @@
       if (Array.isArray(arr)) list.push({ ref: arr, source: "global" });
     });
     try {
-      const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "null");
-      if (cloud && Array.isArray(cloud.stock)) list.push({ ref: cloud.stock, source: "pos_live_state" });
+      const cloud = JSON.parse(localStorage.getItem(CLOUD_KEY) || "null");
+      if (cloud && Array.isArray(cloud.stock)) list.push({ ref: cloud.stock, source: CLOUD_KEY });
     } catch {}
     if (Array.isArray(state.stock)) list.push({ ref: state.stock, source: "local" });
     return list;
   }
 
   function tfHarvestAllStockAndHistory() {
+    const priceMap = collectPriceMap();
     const found = new Map();
 
     const addItem = (raw) => {
       if (!raw) return;
       const name = String(raw.name || raw.itemName || raw.title || raw.model || raw.productName || "").trim();
-      if (!name) return;
+      if (!name || BAD_STOCK_PATTERN.test(name)) return;
       const key = norm(name);
       const prev = found.get(key);
       const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
-      const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice));
+      const directPrice = num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice);
+      const price = directPrice || findPriceForName(name, priceMap) || prev?.price || 0;
       found.set(key, {
         name,
         code: String(raw.code || raw.sku || raw.imei || prev?.code || "").trim(),
         qty: prev ? Math.max(prev.qty, qty) : qty,
-        price: price || prev?.price || 0,
+        price,
         type: "phone"
       });
     };
 
-    // 1. Kipaumbele cha kwanza: viboksi vya stoku vilivyo kwenye skrini
     readBoxesStock().forEach(addItem);
-
-    // 2. Vyanzo vya HQ na state
     getLiveStockArrays().forEach(({ ref }) => ref.forEach(addItem));
-
     return Array.from(found.values());
   }
 
@@ -2715,7 +2796,6 @@
     const q = Math.max(1, num(soldQty) || 1);
     const targetName = norm(itemName);
 
-    // Punguza kwenye arrays za HQ / cloud / local
     getLiveStockArrays().forEach(({ ref, source }) => {
       ref.forEach((raw) => {
         if (!raw || typeof raw !== "object") return;
@@ -2725,17 +2805,16 @@
         if (field) raw[field] = Math.max(0, num(raw[field]) - q);
         else raw.qty = 0;
 
-        if (source === "pos_live_state") {
+        if (source === CLOUD_KEY) {
           try {
-            const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "{}");
+            const cloud = JSON.parse(localStorage.getItem(CLOUD_KEY) || "{}");
             cloud.stock = ref;
-            localStorage.setItem("pos_live_state", JSON.stringify(cloud));
+            localStorage.setItem(CLOUD_KEY, JSON.stringify(cloud));
           } catch {}
         }
       });
     });
 
-    // Punguza papo hapo kwenye viboksi vya skrini (#sh_50_categories_strip)
     readBoxesStock().forEach((b) => {
       if (norm(b.name) !== targetName || !b.boxEl) return;
       const nextRem = Math.max(0, num(b.qty) - q);
@@ -2747,17 +2826,22 @@
   }
 
   function saveState(broadcast = true) {
+    tfLifetimeImmortalLock();
     const liveStock = tfHarvestAllStockAndHistory();
     if (liveStock.length) state.stock = liveStock;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const cloud = JSON.parse(localStorage.getItem(CLOUD_KEY) || "{}");
+      cloud.stock = state.stock;
+      cloud.hqProfitTable = state.hqProfitTable;
+      cloud.pendingShifts = state.pendingShifts;
+      localStorage.setItem(CLOUD_KEY, JSON.stringify(cloud));
     } catch {}
-    if (broadcast && bc) {
-      bc.postMessage({ type: "STATE_SYNC", payload: state });
-    }
+    if (broadcast && bc) bc.postMessage({ type: "STATE_SYNC", payload: state });
     if (window.supabase && typeof window.pushStateToCloudLive === "function") {
       window.pushStateToCloudLive(state);
     }
+    window.dispatchEvent(new CustomEvent("tf:shop-live-sync", { detail: state }));
   }
 
   function runScheduledResets() {
@@ -2786,50 +2870,13 @@
     }
   }
 
-  window.tfSetTargetFromHQ = function (itemName, targetQty, bonusAmount) {
-    runScheduledResets();
-    if (state.target.changesCount >= 3) {
-      return { ok: false, reason: "Kikomo cha mabadiliko 3 kwa mwezi kimefikiwa." };
+  function scrollShopPage(pageId) {
+    const track = document.getElementById("sh_two_pages_track");
+    const target = document.getElementById(pageId);
+    if (track && target) {
+      track.scrollTo({ left: target.offsetLeft, behavior: "smooth" });
     }
-    state.target.itemName = String(itemName || "").trim();
-    state.target.targetQty = Math.max(0, num(targetQty));
-    state.target.bonusAmount = Math.max(0, num(bonusAmount));
-    state.target.reachedQty = 0;
-    state.target.harvested = false;
-    state.target.changesCount += 1;
-    saveState(true);
-    renderAll();
-    return { ok: true, remainingChanges: 3 - state.target.changesCount };
-  };
-
-  window.tfOverwriteTargetBonusHQ = function (newBonusAmount) {
-    state.target.bonusAmount = Math.max(0, num(newBonusAmount));
-    saveState(true);
-    renderAll();
-    return state.target.bonusAmount;
-  };
-
-  window.tfSendAgentBonusHQ = function (agentId, amount, mode = "overwrite") {
-    const val = Math.max(0, num(amount));
-    window.directBonuses = window.directBonuses || {};
-    window.directBonuses[agentId] = mode === "add" ? num(window.directBonuses[agentId]) + val : val;
-    return window.directBonuses[agentId];
-  };
-
-  // Futa historia ya simu zilizorekodiwa ili kuanza upya safi
-  window.tfResetShopSalesHistoryForFreshStart = function () {
-    state.todaySold = [];
-    state.salesHistory = [];
-    state.printLog = {};
-    state.target.reachedQty = 0;
-    state.target.harvested = false;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {}
-    if (bc) bc.postMessage({ type: "STATE_SYNC", payload: state });
-    renderAll();
-    return true;
-  };
+  }
 
   function syncLeftPhonePrice(phoneObj) {
     const priceInp = document.getElementById("sh_left_price_inp");
@@ -2847,25 +2894,18 @@
       priceInp.dataset.unitPrice = String(unitPrice);
       priceInp.value = String(unitPrice * qty);
     }
-    if (hint) {
-      hint.textContent = `Stock: ${phoneObj.qty} pc | Bei ya 1: ${fmtTZS(unitPrice)}`;
-    }
+    if (hint) hint.textContent = `Stock: ${phoneObj.qty} pc | Bei ya 1: ${fmtTZS(unitPrice)}`;
   }
 
   function tfFastPhonePicker(filterText = "") {
     const picker = document.getElementById("sh_left_phone_picker");
     const inp = document.getElementById("sh_left_name_inp");
     if (!picker || !inp) return;
-
     const q = norm(filterText);
     const tokens = q.split(/\s+/).filter(Boolean);
     const list = tfHarvestAllStockAndHistory();
-
     const matched = tokens.length
-      ? list.filter((p) => {
-          const hay = norm(`${p.name} ${p.code}`);
-          return tokens.every((t) => hay.includes(t));
-        })
+      ? list.filter((p) => tokens.every((t) => norm(`${p.name} ${p.code}`).includes(t)))
       : list;
 
     if (!matched.length) {
@@ -2873,7 +2913,6 @@
       picker.style.display = "block";
       return;
     }
-
     picker.innerHTML = matched.slice(0, 40).map((p) => `
       <button type="button" data-tf-fast-pick="${encodeURIComponent(p.name)}"
         data-tf-price="${p.price}" data-tf-qty="${p.qty}"
@@ -2909,8 +2948,9 @@
     const cleanCustomer = String(customerName || "").trim();
     if (!cleanCustomer) return alert("Tafadhali andika jina la mteja kwanza.");
     const q = Math.max(1, num(qty) || 1);
-    const unitPrice = num(price);
-    if (unitPrice <= 0) return alert("Bei ya bidhaa haijapatikana kwenye stock.");
+    const priceMap = collectPriceMap();
+    const unitPrice = num(price) || findPriceForName(item.name, priceMap);
+    if (unitPrice <= 0) return alert("Bei ya bidhaa haijapatikana kwenye stock ya HQ.");
 
     const liveStock = tfHarvestAllStockAndHistory();
     const stockItem = liveStock.find((s) => norm(s.name) === norm(item.name));
@@ -2926,8 +2966,7 @@
       actionType,
       name: stockItem ? stockItem.name : item.name,
       code: stockItem ? stockItem.code : (item.code || ""),
-      imei1,
-      imei2,
+      imei1, imei2,
       customerName: cleanCustomer,
       qty: q,
       unitPrice,
@@ -3001,10 +3040,7 @@
 
     const claim = {
       id: `RCPT-${Date.now()}`,
-      agent,
-      network,
-      date: dateVal,
-      amount,
+      agent, network, date: dateVal, amount,
       fileName: fileInput.files[0].name,
       status: "Imedaiwa - Inasubiri HQ",
       createdAt: new Date().toISOString()
@@ -3018,9 +3054,12 @@
     const btn = document.getElementById("sh_close_shift_send_btn");
     const nameVal = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
     const amtVal = num(document.getElementById("sh_extra_income_inp")?.value);
+    const salesTotal = state.todaySold.reduce((sum, s) => sum + num(s.total), 0);
     const hasSales = state.todaySold.length > 0;
     const validExtra = (!nameVal && amtVal === 0) || (Boolean(nameVal) && amtVal >= 0);
     const enabled = hasSales && validExtra;
+    const line = document.getElementById("sh_shift_combined_total_line");
+    if (line) line.textContent = `Jumla ya Kufunga: ${fmtTZS(salesTotal + Math.max(0, amtVal))}`;
     if (btn) {
       btn.disabled = !enabled;
       btn.setAttribute("aria-disabled", String(!enabled));
@@ -3035,32 +3074,35 @@
     const extraAmt = Math.max(0, num(document.getElementById("sh_extra_income_inp")?.value));
     const salesTotal = state.todaySold.reduce((sum, s) => sum + num(s.total), 0);
 
-    state.pendingShifts.unshift({
+    const shiftEntry = {
       id: `SH-${Date.now()}`,
       date: todayISO(),
       shopName: state.shopName,
       itemsCount: state.todaySold.reduce((sum, s) => sum + num(s.qty), 0),
-      salesTotal,
-      extraName,
-      extraAmt,
+      salesTotal, extraName, extraAmt,
       grandTotal: salesTotal + extraAmt,
       status: "PENDING_HQ"
-    });
+    };
+
+    state.pendingShifts.unshift(shiftEntry);
+    state.hqProfitTable.unshift({ ...shiftEntry, table: "HQ_SHOP_PROFIT" });
     state.todaySold = [];
     saveState(true);
+    if (bc) bc.postMessage({ type: "TF_SHIFT_TO_HQ_PROFIT", payload: shiftEntry });
     renderAll();
   }
 
-  window.tfApproveShiftFromHQ = function (shiftId) {
-    const idx = state.pendingShifts.findIndex((s) => s.id === shiftId);
-    if (idx === -1) return;
-    const [shift] = state.pendingShifts.splice(idx, 1);
-    shift.status = "APPROVED";
-    shift.approvedAt = new Date().toLocaleString("en-GB");
-    state.closedShiftsHistory.unshift(shift);
-    saveState(true);
-    renderAll();
-  };
+  function toggleDailyStatsPanel() {
+    const panel = document.getElementById("sh_daily_stats_breakdown_panel");
+    if (!panel) return;
+    const open = panel.style.display !== "none";
+    panel.style.display = open ? "none" : "block";
+    if (!open) {
+      const totalSales = state.salesHistory.reduce((a, b) => a + num(b.total), 0);
+      const totalPending = state.pendingShifts.reduce((a, b) => a + num(b.grandTotal), 0);
+      panel.innerHTML = `<div>Mauzo yaliyorekodiwa: <b>${fmtTZS(totalSales)}</b> | Yanayosubiri HQ: <b>${fmtTZS(totalPending)}</b> | Kuanza kazi: <b>${state.lastDailyResetDate}</b></div>`;
+    }
+  }
 
   function populateAgentList() {
     const sel = document.getElementById("sh_tx_agent_select");
@@ -3085,6 +3127,7 @@
   }
 
   function renderAll() {
+    tfLifetimeImmortalLock();
     runScheduledResets();
     autoFillAccessoryFromStock();
     populateAgentList();
@@ -3125,17 +3168,30 @@
         : `<div style="color:#64748b;">Hakuna bidhaa zilizouzwa leo bado.</div>`;
     }
 
+    const shiftSummary = document.getElementById("sh_shift_close_summary");
+    if (shiftSummary) {
+      const sumQty = state.todaySold.reduce((a, b) => a + num(b.qty), 0);
+      const sumRev = state.todaySold.reduce((a, b) => a + num(b.total), 0);
+      shiftSummary.innerHTML = `Mauzo ya sasa: <b>${sumQty} pc</b> | Jumla: <b>${fmtTZS(sumRev)}</b>`;
+    }
+
     const histBox = document.getElementById("sh_daily_sales_history_bottom");
     if (histBox) {
       histBox.innerHTML = state.salesHistory.length
         ? state.salesHistory.map((s) => {
             const prints = (state.printLog[s.id] || []).filter((ts) => Date.now() - ts < 86400000).length;
-            return `<div style="padding:4px 0; border-bottom:1px solid #e2e8f0;">
-              <b>${s.date} ${s.time}</b> — ${s.name} (${s.qty} pc) — ${fmtTZS(s.total)} (${s.customerName})
-              <button type="button" onclick="window.tfPrintReceiptLimited('${s.id}')" ${prints >= 2 ? "disabled" : ""} style="margin-left:6px;">Print (${prints}/2)</button>
+            return `<div style="padding:5px 0; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span><b>${s.date} ${s.time}</b> — ${s.name} (${s.qty} pc) — ${fmtTZS(s.total)} (${s.customerName})</span>
+              <button type="button" onclick="window.tfPrintReceiptLimited('${s.id}')" ${prints >= 2 ? "disabled" : ""} style="padding:3px 8px; font-size:11.5px;">Print (${prints}/2)</button>
             </div>`;
           }).join("")
         : "Hakuna historia ya mauzo bado.";
+    }
+
+    const pendingBadge = document.getElementById("sh_pending_shifts_count");
+    if (pendingBadge) {
+      pendingBadge.textContent = String(state.pendingShifts.length);
+      pendingBadge.style.display = state.pendingShifts.length ? "inline-block" : "none";
     }
 
     const pendingBox = document.getElementById("sh_pending_shifts_queue_box");
@@ -3195,9 +3251,7 @@
         priceInp.dataset.unitPrice = String(unitPrice);
         priceInp.value = String(unitPrice * q);
       }
-      if (hint) {
-        hint.textContent = `Stock: ${pickBtn.dataset.tfQty || 0} pc | Bei ya 1: ${fmtTZS(unitPrice)}`;
-      }
+      if (hint) hint.textContent = `Stock: ${pickBtn.dataset.tfQty || 0} pc | Bei ya 1: ${fmtTZS(unitPrice)}`;
       if (picker) picker.style.display = "none";
       return;
     }
@@ -3211,6 +3265,10 @@
     if (!btn) return;
     const act = btn.dataset.act;
 
+    if (act === "scrollShopRightPage2") scrollShopPage("shPageTwo");
+    if (act === "scrollShopLeftPage1") scrollShopPage("shPageOne");
+    if (act === "scrollShopPage3") scrollShopPage("shPageThree");
+    if (act === "toggleShopDailyStatsPanel") toggleDailyStatsPanel();
     if (act === "harvestShopPhoneBonus") harvestBonus();
     if (act === "shClaimReceiptHQ") claimReceiptHQ();
     if (act === "shCloseShiftAndSendHQ") closeShiftAndSendHQ();
@@ -3262,23 +3320,81 @@
           ).values()),
           target: { ...state.target, ...(incoming.target || {}), bonusVault: keepVault }
         };
+        purgeMistypedStockEntry();
+        renderAll();
+      } else if (ev.data?.type === "TF_REMOVE_BAD_STOCK_ENTRY") {
+        purgeMistypedStockEntry();
         renderAll();
       }
     };
   }
 
   window.addEventListener("storage", (e) => {
-    if (!e.key || e.key === STORAGE_KEY || e.key === "pos_live_state") {
+    if (!e.key || e.key === STORAGE_KEY || e.key === CLOUD_KEY) {
       state = loadState();
+      purgeMistypedStockEntry();
       renderAll();
     }
   });
 
-  window.addEventListener("tf:shop-live-sync", () => renderAll());
+  window.addEventListener("tf:shop-live-sync", () => {
+    purgeMistypedStockEntry();
+    renderAll();
+  });
 
-  window.tfSyncShopCatalogFromHQ = function ({ stock, agents }) {
-    if (Array.isArray(stock)) state.stock = stock;
+  window.tfPurgeBadStockNow = function () {
+    purgeMistypedStockEntry();
+    saveState(true);
+    renderAll();
+  };
+
+  window.tfSetTargetFromHQ = function (itemName, targetQty, bonusAmount) {
+    runScheduledResets();
+    if (state.target.changesCount >= 3) return { ok: false, reason: "Kikomo cha mabadiliko 3 kwa mwezi kimefikiwa." };
+    state.target.itemName = String(itemName || "").trim();
+    state.target.targetQty = Math.max(0, num(targetQty));
+    state.target.bonusAmount = Math.max(0, num(bonusAmount));
+    state.target.reachedQty = 0;
+    state.target.harvested = false;
+    state.target.changesCount += 1;
+    saveState(true);
+    renderAll();
+    return { ok: true, remainingChanges: 3 - state.target.changesCount };
+  };
+
+  window.tfOverwriteTargetBonusHQ = function (newBonusAmount) {
+    state.target.bonusAmount = Math.max(0, num(newBonusAmount));
+    saveState(true);
+    renderAll();
+    return state.target.bonusAmount;
+  };
+
+  window.tfSendAgentBonusHQ = function (agentId, amount, mode = "overwrite") {
+    const val = Math.max(0, num(amount));
+    window.directBonuses = window.directBonuses || {};
+    window.directBonuses[agentId] = mode === "add" ? num(window.directBonuses[agentId]) + val : val;
+    return window.directBonuses[agentId];
+  };
+
+  window.tfApproveShiftFromHQ = function (shiftId) {
+    const idx = state.pendingShifts.findIndex((s) => s.id === shiftId);
+    if (idx === -1) return;
+    const [shift] = state.pendingShifts.splice(idx, 1);
+    shift.status = "APPROVED";
+    shift.approvedAt = new Date().toLocaleString("en-GB");
+    state.closedShiftsHistory.unshift(shift);
+    saveState(true);
+    renderAll();
+  };
+
+  window.tfSyncShopCatalogFromHQ = function ({ stock, agents, prices }) {
+    if (Array.isArray(stock)) {
+      state.stock = stock.filter((x) => !BAD_STOCK_PATTERN.test(String(x?.name || x?.model || "")));
+    }
     if (Array.isArray(agents)) state.agents = agents;
+    if (prices && typeof prices === "object") {
+      window.hqPriceMap = { ...(window.hqPriceMap || {}), ...prices };
+    }
     saveState(true);
     renderAll();
   };
