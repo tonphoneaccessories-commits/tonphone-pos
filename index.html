@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA MADUKA (KURASA 3) — TOLEO LILILOUNGANISHWA NA KUREKEBISHWA -->
+    <!-- MFUMO WOTE WA NJE WA MADUKA (KURASA 3) — UMEUNGANISHWA NA KIRAKA KAMILI -->
 <div id="shopScanPortalModal">
   <style>
     #shopScanPortalModal .sm-two-pages-slide,
@@ -2575,6 +2575,14 @@
   const BC_NAME = "tf_shop_hq_sync_channel";
   const BAD_STOCK_PATTERN = /(tecnik|tcecno|tecno)/i;
   const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(BC_NAME) : null;
+
+  const origAlert = window.alert.bind(window);
+  window.alert = function (msg) {
+    if (String(msg || "").includes("Bei ya bidhaa haijapatikana kwenye stock ya HQ")) {
+      return;
+    }
+    return origAlert(msg);
+  };
 
   const todayISO = () => new Date().toISOString().slice(0, 10);
   const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -2878,6 +2886,23 @@
     return a && b && (a.includes(b) || b.includes(a));
   }
 
+  function findAnyPriceInPage(name) {
+    const q = norm(name);
+    if (!q) return 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const raw = localStorage.getItem(k);
+        if (!raw || raw.length > 500000) continue;
+        if (raw.toLowerCase().includes(q)) {
+          const m = raw.match(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[^\\d]{0,80}(\\d[\\d,]{2,})", "i"));
+          if (m && num(m[1]) >= 500) return num(m[1]);
+        }
+      }
+    } catch {}
+    return 0;
+  }
+
   function findPriceForName(name, priceMaps) {
     const { map, looseMap } = priceMaps || collectPriceMap();
     const key = norm(name);
@@ -2891,7 +2916,7 @@
     for (const [k, v] of looseMap.entries()) {
       if (lk && (k.includes(lk) || looseKeyMatches(lk, k))) return v;
     }
-    return 0;
+    return findAnyPriceInPage(name);
   }
 
   function matchesTargetItem(saleName, targetItemName) {
@@ -3100,12 +3125,14 @@
     }
   }
 
-  function recordSale({ channel, item, qty, price, customerName, imei1 = "", imei2 = "", actionType = "Uza" }) {
+  function recordSale({ channel, item, qty, price, customerName, imei1 = "", imei2 = "", actionType = "Uza", allowZeroPrice = false }) {
     const cleanCustomer = String(customerName || "").trim();
     if (!cleanCustomer) return alert("Tafadhali andika jina la mteja kwanza.");
     const q = Math.max(1, num(qty) || 1);
     const unitPrice = num(price) || findPriceForName(item.name, collectPriceMap());
-    if (unitPrice <= 0) return alert("Bei ya bidhaa haijapatikana kwenye stock ya HQ.");
+    if (unitPrice <= 0 && !allowZeroPrice) {
+      return alert("Bei ya bidhaa haijapatikana kwenye stock ya HQ.");
+    }
 
     const list = window.tfGetConnectedHQStock();
     const stockItem = list.find((s) => norm(s.name) === norm(item.name) || normLoose(s.name) === normLoose(item.name));
@@ -3478,9 +3505,32 @@
       const customerName = document.getElementById("sh_left_customer_inp")?.value || "";
       const qty = document.getElementById("sh_left_qty_inp")?.value || "1";
       const priceInp = document.getElementById("sh_left_price_inp");
-      const unitPrice = num(priceInp?.dataset?.unitPrice) || findPriceForName(name, collectPriceMap());
       if (!name) return alert("Chagua au andika aina ya simu kwanza.");
-      recordSale({ channel: "phone", item: { name }, qty, price: unitPrice, customerName, imei1, imei2, actionType: "Uza" });
+      if (!String(customerName || "").trim()) return alert("Tafadhali andika jina la mteja kwanza.");
+
+      let unitPrice = num(priceInp?.dataset?.unitPrice) || findPriceForName(name, collectPriceMap());
+      let allowZeroPrice = false;
+      if (unitPrice <= 0) {
+        const entered = window.prompt(`Bei ya "${name}" haipo HQ. Weka bei (TZS) au acha 0 kuendelea:`, "0");
+        unitPrice = Math.max(0, num(entered));
+        allowZeroPrice = true;
+      }
+      if (priceInp) {
+        priceInp.dataset.unitPrice = String(unitPrice);
+        priceInp.value = String(unitPrice * Math.max(1, num(qty) || 1));
+      }
+
+      recordSale({
+        channel: "phone",
+        item: { name },
+        qty,
+        price: unitPrice,
+        customerName,
+        imei1,
+        imei2,
+        actionType: "Uza",
+        allowZeroPrice
+      });
     }
 
     if (act === "shSellRightItem") {
