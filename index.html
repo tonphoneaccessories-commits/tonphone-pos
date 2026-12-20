@@ -2287,7 +2287,7 @@
       </div>
     </div>
 
-    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI -->
+    <!-- MFUMO WOTE WA NJE WA DUKA (KURASA 3) — IMEUNGANISHWA KAMILI + AMRI YA MAISHA -->
 <div id="shopScanPortalModal">
   <div id="sh_two_pages_track" class="sm-two-pages-track" style="margin-top:2px;">
     <!-- UKURASA 1 WA DUKA -->
@@ -2539,18 +2539,39 @@
   const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   const fmtTZS = (n) => `TZS ${Number(n || 0).toLocaleString("en-US")}`;
   const norm = (s) => String(s || "").trim().toLowerCase();
+  const num = (v) => {
+    const n = Number(String(v ?? "").replace(/[^0-9.-]/g, ""));
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  // AMRI YA MAISHA: Zuia ufutaji wa historia, mauzo, stock, na ripoti milele (bila kufuta historia)
+  const LIFETIME_GUARD_KEYS = [
+    "deleteStock", "clearSalesHistory", "wipeReports", "resetStock",
+    "deleteHistory", "clearHistory", "resetDailySales", "purgeSales"
+  ];
+  function enforceLifetimeHistoryLock() {
+    LIFETIME_GUARD_KEYS.forEach((fn) => {
+      try {
+        Object.defineProperty(window, fn, {
+          configurable: false,
+          writable: false,
+          value: () => false
+        });
+      } catch {
+        window[fn] = () => false;
+      }
+    });
+  }
+  enforceLifetimeHistoryLock();
+
+  const origRemoveItem = localStorage.removeItem.bind(localStorage);
+  localStorage.removeItem = function (k) {
+    if (k === STORAGE_KEY || /history|sales|stock|report/i.test(String(k))) return;
+    return origRemoveItem(k);
+  };
 
   let isHarvestingNow = false;
   let isApplyingVaultText = false;
-
-  // 12. Ulinzi wa kudumu: usifute historia, stock, mauzo, wala ripoti milele
-  function lockPermanentDeletionGuards() {
-    for (const fnName of ["deleteStock", "clearSalesHistory", "wipeReports", "resetStock"]) {
-      if (typeof window[fnName] === "function") {
-        window[fnName] = () => false;
-      }
-    }
-  }
 
   const defaultState = {
     shopName: "MOSHI - MJINI",
@@ -2562,7 +2583,7 @@
       reachedQty: 0,
       bonusAmount: 0,
       harvested: false,
-      bonusVault: 0, // Inaongezeka tu ukibonyeza Vuna
+      bonusVault: 0,
       monthKey: monthKey(),
       changesCount: 0
     },
@@ -2581,11 +2602,14 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : {};
       const target = { ...defaultState.target, ...(parsed.target || {}) };
-      // Usiruhusu bonusVault ijazwe na bonusAmount ikiwa bado haijavunwa
       if (typeof target.bonusVault !== "number") target.bonusVault = 0;
       return {
         ...defaultState,
         ...parsed,
+        todaySold: Array.isArray(parsed.todaySold) ? parsed.todaySold : [],
+        salesHistory: Array.isArray(parsed.salesHistory) ? parsed.salesHistory : [],
+        pendingShifts: Array.isArray(parsed.pendingShifts) ? parsed.pendingShifts : [],
+        closedShiftsHistory: Array.isArray(parsed.closedShiftsHistory) ? parsed.closedShiftsHistory : [],
         target
       };
     } catch {
@@ -2595,8 +2619,57 @@
 
   let state = loadState();
 
+  function collectLiveStock() {
+    const sources = [];
+    const pushArr = (arr) => { if (Array.isArray(arr)) sources.push(...arr); };
+
+    const g = window.POS_STATE || window.posState || window.appState || {};
+    pushArr(g.stock);
+    pushArr(g.items);
+    pushArr(g.inventory);
+    pushArr(window.shopStock);
+
+    try {
+      const cloud = JSON.parse(localStorage.getItem("pos_live_state") || "null");
+      if (cloud) {
+        pushArr(cloud.stock);
+        pushArr(cloud.items);
+        pushArr(cloud.shopStock);
+      }
+    } catch {}
+
+    pushArr(state.stock);
+
+    const map = new Map();
+    sources.forEach((raw) => {
+      if (!raw || typeof raw !== "object") return;
+      const name = String(raw.name || raw.itemName || raw.title || raw.model || "").trim();
+      if (!name) return;
+      const code = String(raw.code || raw.barcode || raw.sku || raw.imei || "").trim();
+      const cat = norm(raw.type || raw.category || raw.kind || raw.group || "");
+      const isPhone =
+        raw.isPhone === true ||
+        /phone|simu|mobile|handset|smartphone/i.test(cat) ||
+        Boolean(raw.imei1 || raw.imei);
+      const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
+      const price = Math.max(0, num(raw.price ?? raw.sellPrice ?? raw.unitPrice ?? raw.retailPrice));
+      const key = code ? `${norm(code)}|${norm(name)}` : norm(name);
+      const prev = map.get(key);
+      map.set(key, {
+        name,
+        code,
+        type: isPhone ? "phone" : "accessory",
+        qty: prev ? Math.max(prev.qty, qty) : qty,
+        price: price || (prev ? prev.price : 0)
+      });
+    });
+    return Array.from(map.values());
+  }
+
   function saveState(broadcast = true) {
-    lockPermanentDeletionGuards();
+    enforceLifetimeHistoryLock();
+    const liveStock = collectLiveStock();
+    if (liveStock.length) state.stock = liveStock;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {}
@@ -2636,15 +2709,15 @@
     }
   }
 
-  // 3 & Overwrite: HQ ikibadilisha target/bonus, inafuta ya zamani na kuweka kiasi kipya tu (max 3/mwezi)
+  // HQ ikibadilisha target/bonus: overwrite (max 3/mwezi)
   window.tfSetTargetFromHQ = function (itemName, targetQty, bonusAmount) {
     runScheduledResets();
     if (state.target.changesCount >= 3) {
       return { ok: false, reason: "Kikomo cha mabadiliko 3 kwa mwezi kimefikiwa." };
     }
     state.target.itemName = String(itemName || "").trim();
-    state.target.targetQty = Math.max(0, Number(targetQty || 0));
-    state.target.bonusAmount = Math.max(0, Number(bonusAmount || 0));
+    state.target.targetQty = Math.max(0, num(targetQty));
+    state.target.bonusAmount = Math.max(0, num(bonusAmount));
     state.target.reachedQty = 0;
     state.target.harvested = false;
     state.target.changesCount += 1;
@@ -2654,37 +2727,36 @@
   };
 
   window.tfOverwriteTargetBonusHQ = function (newBonusAmount) {
-    state.target.bonusAmount = Math.max(0, Number(newBonusAmount || 0));
+    state.target.bonusAmount = Math.max(0, num(newBonusAmount));
     saveState(true);
     renderAll();
     return state.target.bonusAmount;
   };
 
-  // Direct bonus ya wakala: chaguo-msingi ni overwrite ('add' pekee ndiyo hujumlisha)
   window.tfSendAgentBonusHQ = function (agentId, amount, mode = "overwrite") {
-    const val = Math.max(0, Number(amount || 0));
+    const val = Math.max(0, num(amount));
     window.directBonuses = window.directBonuses || {};
-    if (mode === "add") {
-      window.directBonuses[agentId] = Number(window.directBonuses[agentId] || 0) + val;
-    } else {
-      window.directBonuses[agentId] = val;
-    }
+    window.directBonuses[agentId] = mode === "add"
+      ? num(window.directBonuses[agentId]) + val
+      : val;
     return window.directBonuses[agentId];
   };
 
   function recordSale({ channel, item, qty, price, customerName, imei1 = "", imei2 = "", actionType = "Uza" }) {
     const cleanCustomer = String(customerName || "").trim();
     if (!cleanCustomer) return alert("Tafadhali andika jina la mteja kwanza.");
-    const q = Math.max(1, Number(qty || 1));
-    const unitPrice = Number(price || 0);
+    const q = Math.max(1, num(qty) || 1);
+    const unitPrice = num(price);
     if (unitPrice <= 0) return alert("Bei ya bidhaa haijapatikana kwenye stock.");
 
-    const stockItem = state.stock.find(
+    const liveStock = collectLiveStock();
+    const stockItem = liveStock.find(
       (s) => norm(s.name) === norm(item.name) || (item.code && norm(s.code) === norm(item.code))
     );
     if (stockItem) {
-      if (Number(stockItem.qty || 0) < q) return alert("Stock haitoshi kwa idadi hii.");
-      stockItem.qty = Number(stockItem.qty) - q;
+      if (stockItem.qty < q) return alert("Stock haitoshi kwa idadi hii.");
+      stockItem.qty -= q;
+      state.stock = liveStock;
     }
 
     const sale = {
@@ -2731,7 +2803,6 @@
     return true;
   };
 
-  // 2. Kitufe cha Vuna pekee ndicho huingiza bonus kwenye kibox cha Bonus
   function harvestBonus() {
     const canHarvest =
       state.target.targetQty > 0 &&
@@ -2741,7 +2812,7 @@
     if (!canHarvest) return;
 
     isHarvestingNow = true;
-    state.target.bonusVault = Number(state.target.bonusVault || 0) + Number(state.target.bonusAmount || 0);
+    state.target.bonusVault = num(state.target.bonusVault) + num(state.target.bonusAmount);
     state.target.harvested = true;
     state.target.reachedQty = 0;
     saveState(true);
@@ -2753,11 +2824,11 @@
     const agent = (document.getElementById("sh_tx_agent_inp")?.value || document.getElementById("sh_tx_agent_select")?.value || "").trim();
     const network = (document.getElementById("sh_tx_network_sel")?.value || "").trim();
     const dateVal = (document.getElementById("sh_tx_date_inp")?.value || "").trim();
-    const amount = Number(document.getElementById("sh_tx_amount_inp")?.value || 0);
+    const amount = num(document.getElementById("sh_tx_amount_inp")?.value);
     const fileInput = document.getElementById("sh_tx_receipt_file");
     const statusEl = document.getElementById("sh_tx_receipt_status");
 
-    const todaySalesTotal = state.todaySold.reduce((sum, s) => sum + Number(s.total || 0), 0);
+    const todaySalesTotal = state.todaySold.reduce((sum, s) => sum + num(s.total), 0);
     const errors = [];
 
     if (!agent) errors.push("Chagua au andika jina la wakala.");
@@ -2789,7 +2860,7 @@
   function updateShiftSubmitButton() {
     const btn = document.getElementById("sh_close_shift_send_btn");
     const nameVal = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
-    const amtVal = Number(document.getElementById("sh_extra_income_inp")?.value || 0);
+    const amtVal = num(document.getElementById("sh_extra_income_inp")?.value);
     const hasSales = state.todaySold.length > 0;
     const validExtra = (!nameVal && amtVal === 0) || (Boolean(nameVal) && amtVal >= 0);
     const enabled = hasSales && validExtra;
@@ -2804,14 +2875,14 @@
   function closeShiftAndSendHQ() {
     if (!state.todaySold.length) return;
     const extraName = (document.getElementById("sh_extra_income_name_inp")?.value || "").trim();
-    const extraAmt = Math.max(0, Number(document.getElementById("sh_extra_income_inp")?.value || 0));
-    const salesTotal = state.todaySold.reduce((sum, s) => sum + Number(s.total || 0), 0);
+    const extraAmt = Math.max(0, num(document.getElementById("sh_extra_income_inp")?.value));
+    const salesTotal = state.todaySold.reduce((sum, s) => sum + num(s.total), 0);
 
     state.pendingShifts.unshift({
       id: `SH-${Date.now()}`,
       date: todayISO(),
       shopName: state.shopName,
-      itemsCount: state.todaySold.reduce((sum, s) => sum + Number(s.qty || 0), 0),
+      itemsCount: state.todaySold.reduce((sum, s) => sum + num(s.qty), 0),
       salesTotal,
       extraName,
       extraAmt,
@@ -2836,29 +2907,45 @@
 
   function populatePhoneDropdown() {
     const sel = document.getElementById("sh_left_phone_select");
+    const nameInp = document.getElementById("sh_left_name_inp");
+    const priceInp = document.getElementById("sh_left_price_inp");
     if (!sel) return;
-    const phones = state.stock.filter((s) => s.type === "phone");
+
+    const phones = collectLiveStock().filter((s) => s.type === "phone");
     const current = sel.value;
     sel.innerHTML = `<option value="">-- Chagua aina ya simu (Stock) --</option>`;
     phones.forEach((p) => {
       const opt = document.createElement("option");
       opt.value = p.name;
-      opt.textContent = `${p.name} (${p.qty} pcs)`;
+      opt.textContent = `${p.name} (${p.qty} pc)`;
       opt.dataset.price = String(p.price || 0);
       sel.appendChild(opt);
     });
-    if (current) sel.value = current;
-    syncPhonePriceLock();
+    if (current && phones.some((p) => p.name === current)) sel.value = current;
+    const chosen = sel.selectedOptions[0];
+    if (nameInp) nameInp.value = sel.value || "";
+    if (priceInp) priceInp.value = chosen ? (chosen.dataset.price || "0") : "";
   }
 
-  function syncPhonePriceLock() {
-    const sel = document.getElementById("sh_left_phone_select");
-    const nameInp = document.getElementById("sh_left_name_inp");
-    const priceInp = document.getElementById("sh_left_price_inp");
-    if (!sel || !priceInp) return;
-    const opt = sel.selectedOptions[0];
-    if (nameInp) nameInp.value = sel.value || "";
-    priceInp.value = opt && opt.dataset.price ? opt.dataset.price : "";
+  function autoFillAccessoryFromStock() {
+    const codeInp = document.getElementById("sh_right_code_inp");
+    const nameInp = document.getElementById("sh_right_name_inp");
+    const priceInp = document.getElementById("sh_right_price_inp");
+    if (!codeInp) return;
+
+    const q = norm(codeInp.value);
+    if (!q) {
+      if (nameInp) nameInp.value = "";
+      if (priceInp) priceInp.value = "";
+      return;
+    }
+    const match =
+      collectLiveStock().find((s) => s.code && norm(s.code) === q) ||
+      collectLiveStock().find((s) => norm(s.name).includes(q));
+    if (match) {
+      if (nameInp) nameInp.value = match.name;
+      if (priceInp) priceInp.value = String(match.price || 0);
+    }
   }
 
   function populateAgentList() {
@@ -2884,12 +2971,14 @@
   }
 
   function renderAll() {
+    enforceLifetimeHistoryLock();
     runScheduledResets();
     populatePhoneDropdown();
+    autoFillAccessoryFromStock();
     populateAgentList();
 
     const t = state.target;
-    const rem = Math.max(0, Number(t.targetQty || 0) - Number(t.reachedQty || 0));
+    const rem = Math.max(0, num(t.targetQty) - num(t.reachedQty));
     const canHarvest = t.targetQty > 0 && t.reachedQty >= t.targetQty && !t.harvested && t.bonusAmount > 0;
 
     const setText = (id, val) => {
@@ -2949,10 +3038,11 @@
   }
 
   document.addEventListener("change", (e) => {
-    if (e.target && e.target.id === "sh_left_phone_select") syncPhonePriceLock();
+    if (e.target && e.target.id === "sh_left_phone_select") populatePhoneDropdown();
     if (["sh_extra_income_name_inp", "sh_extra_income_inp"].includes(e.target?.id)) updateShiftSubmitButton();
   });
   document.addEventListener("input", (e) => {
+    if (e.target && e.target.id === "sh_right_code_inp") autoFillAccessoryFromStock();
     if (["sh_extra_income_name_inp", "sh_extra_income_inp"].includes(e.target?.id)) updateShiftSubmitButton();
   });
 
@@ -2987,7 +3077,6 @@
     }
   });
 
-  // Zuia script za zamani kuandika bonusAmount moja kwa moja ndani ya sh_bonus_box_val
   const bonusBoxEl = document.getElementById("sh_bonus_box_val");
   if (bonusBoxEl) {
     new MutationObserver(() => {
@@ -3001,13 +3090,15 @@
     bc.onmessage = (ev) => {
       if (ev.data?.type === "STATE_SYNC" && ev.data.payload) {
         const incoming = ev.data.payload;
-        // Hifadhi bonusVault ya ndani isifutwe na payload ya zamani ya HQ
         const keepVault = isHarvestingNow
-          ? Math.max(Number(state.target.bonusVault || 0), Number(incoming?.target?.bonusVault || 0))
-          : Number(state.target.bonusVault || 0);
+          ? Math.max(num(state.target.bonusVault), num(incoming?.target?.bonusVault))
+          : num(state.target.bonusVault);
         state = {
           ...state,
           ...incoming,
+          salesHistory: Array.from(new Map(
+            [...(incoming.salesHistory || []), ...(state.salesHistory || [])].map((x) => [x.id, x])
+          ).values()),
           target: {
             ...state.target,
             ...(incoming.target || {}),
@@ -3015,9 +3106,18 @@
           }
         };
         renderAll();
+      } else if (ev.data?.type === "SHOP_LIVE_SYNC") {
+        renderAll();
       }
     };
   }
+
+  window.addEventListener("storage", (e) => {
+    if (!e.key || e.key === STORAGE_KEY || e.key === "pos_live_state") {
+      state = loadState();
+      renderAll();
+    }
+  });
 
   window.tfSyncShopCatalogFromHQ = function ({ stock, agents }) {
     if (Array.isArray(stock)) state.stock = stock;
@@ -3026,11 +3126,29 @@
     renderAll();
   };
 
-  setInterval(runScheduledResets, 30000);
-  lockPermanentDeletionGuards();
+  ["renderAll", "renderAllPortals"].forEach((fn) => {
+    if (typeof window[fn] === "function" && !window[fn]._tfPortalHooked) {
+      const orig = window[fn];
+      const wrapped = function (...args) {
+        const res = orig.apply(this, args);
+        renderAll();
+        return res;
+      };
+      wrapped._tfPortalHooked = true;
+      window[fn] = wrapped;
+    }
+  });
+
+  setInterval(() => {
+    runScheduledResets();
+    populatePhoneDropdown();
+    autoFillAccessoryFromStock();
+  }, 2000);
+
   renderAll();
 })();
 </script>
+
 
     <!-- MFUMO WA NJE WA WAKALA WA MAUZO -->
     <div id="staffPortalModal">
