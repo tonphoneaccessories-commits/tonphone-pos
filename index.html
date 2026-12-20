@@ -2580,7 +2580,8 @@
   const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   const fmtTZS = (n) => `TZS ${Number(n || 0).toLocaleString("en-US")}`;
   const norm = (s) => String(s || "").trim().toLowerCase();
-  const normLoose = (s) => norm(s).replace(/\b(new|pro|max|plus|lite|5g|4g|dual|sim)\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const normLoose = (s) =>
+    norm(s).replace(/\b(new|pro|max|plus|lite|5g|4g|dual|sim)\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const num = (v) => {
     if (typeof v === "number") return Number.isFinite(v) ? v : 0;
     const n = Number(String(v ?? "").replace(/[^0-9.-]/g, ""));
@@ -2661,15 +2662,11 @@
   }
 
   function runOneTimeCleanReset() {
-    if (origRemove && localStorage.getItem(RESET_FLAG_KEY) === "1") return;
+    if (localStorage.getItem(RESET_FLAG_KEY) === "1") return;
     setHistoryProtection(false);
     origRemove(STORAGE_KEY);
     origRemove(CLOUD_KEY);
     clearBoxesUI();
-    ["sh_left_name_inp", "sh_left_code_inp", "sh_left_imei2_inp", "sh_left_customer_inp", "sh_left_price_inp", "sh_right_code_inp", "sh_right_name_inp", "sh_right_customer_inp", "sh_right_price_inp"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) { el.value = ""; delete el.dataset.unitPrice; }
-    });
     const fresh = createFreshState();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
     localStorage.setItem(CLOUD_KEY, JSON.stringify({ stock: [], prices: {}, hqProfitTable: [], pendingShifts: [], receiptClaims: [] }));
@@ -2718,66 +2715,157 @@
 
   runOneTimeCleanReset();
   let state = loadState();
+  setHistoryProtection(true);
 
-  function extractUnitPrice(obj) {
+  function extractPrice(obj) {
     if (!obj || typeof obj !== "object") return 0;
-    const candidates = [
-      obj.price, obj.sellPrice, obj.sellingPrice, obj.unitPrice, obj.retailPrice,
-      obj.hqPrice, obj.shopPrice, obj.salePrice, obj.amount, obj.unit_price,
-      obj.sell_price, obj.retail_price, obj.hq_price, obj.shop_price
+    const keys = [
+      "price", "sellPrice", "sellingPrice", "unitPrice", "retailPrice",
+      "hqPrice", "shopPrice", "salePrice", "amount", "unit_price",
+      "sell_price", "retail_price", "hq_price", "shop_price",
+      "bei", "beiYaKuuzia", "bei_ya_kuuzia", "bei_elekezi"
     ];
-    for (const c of candidates) {
-      const n = num(c);
+    for (const k of keys) {
+      const n = num(obj[k]);
       if (n > 0) return n;
     }
     return 0;
   }
 
+  function extractName(obj) {
+    if (!obj || typeof obj !== "object") return "";
+    return String(
+      obj.name || obj.itemName || obj.productName || obj.model ||
+      obj.title || obj.jina || obj.phoneName || ""
+    ).trim();
+  }
+
+  function extractQty(obj) {
+    if (!obj || typeof obj !== "object") return 0;
+    const keys = ["qty", "stock", "balance", "count", "quantity", "idadi", "zimebaki", "remaining"];
+    for (const k of keys) {
+      if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") {
+        return Math.max(0, num(obj[k]));
+      }
+    }
+    return 0;
+  }
+
+  function deepHarvestStock(root, outArr, outPrices, depth = 0, seen = new Set()) {
+    if (!root || typeof root !== "object" || depth > 3 || seen.has(root)) return;
+    seen.add(root);
+
+    if (Array.isArray(root)) {
+      root.forEach((item) => {
+        if (!item || typeof item !== "object") return;
+        const name = extractName(item);
+        if (!name || BAD_STOCK_PATTERN.test(name)) return;
+        const price = extractPrice(item);
+        const qty = extractQty(item);
+        if (price > 0 || qty > 0 || item.model || item.imei || item.code) {
+          outArr.push({
+            name,
+            code: String(item.code || item.sku || item.barcode || item.imei || "").trim(),
+            qty,
+            price,
+            type: item.type || "phone"
+          });
+          if (price > 0) outPrices[norm(name)] = price;
+        }
+      });
+      return;
+    }
+
+    Object.entries(root).forEach(([k, v]) => {
+      if ((typeof v === "number" || (typeof v === "string" && /^\d[\d,]*$/.test(v.trim()))) && num(v) >= 500) {
+        if (/price|bei|stock|item|itel|tecno|infinix|samsung|redmi|nokia|iphone|oppo|vivo/i.test(k)) {
+          outPrices[norm(k)] = num(v);
+        }
+      }
+    });
+
+    Object.entries(root).forEach(([k, v]) => {
+      if (!v || typeof v !== "object") return;
+      if (/stock|item|product|phone|catalog|inventory|shop|branch|duka|price|bei|payload|data|live/i.test(k)) {
+        deepHarvestStock(v, outArr, outPrices, depth + 1, seen);
+      }
+    });
+  }
+
+  function readBoxesFallback() {
+    const out = [];
+    const strip = document.getElementById("sh_50_categories_strip");
+    if (!strip) return out;
+    strip.querySelectorAll(":scope > div, .sh-box, .box-card, [class*='box']").forEach((box) => {
+      const txt = (box.textContent || "").trim();
+      if (!txt || (/wazi/i.test(txt) && !/zimebaki/i.test(txt))) return;
+      const lines = txt.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      const joined = lines.join(" ");
+      const nameMatch = joined.match(/^\d+\.\s*([^Z]+?)(?=\s*Zilizouzwa|\s*Zimebaki|\s*Bei|$)/i);
+      const name = (nameMatch ? nameMatch[1] : lines[0] || "").replace(/^\d+\.\s*/, "").trim();
+      if (!name || /^box\s*#?\d+/i.test(name) || BAD_STOCK_PATTERN.test(name)) return;
+      const qty = num(joined.match(/Zimebaki[:\s]*(\d+)/i)?.[1]);
+      const price = num(joined.match(/TZS\s*([\d,]+)/i)?.[1]);
+      out.push({ name, code: "", qty, price, type: "phone" });
+    });
+    return out;
+  }
+
+  window.tfGetConnectedHQStock = function () {
+    const rawItems = [];
+    const priceMap = {};
+
+    const sources = [
+      window.POS_STATE, window.posState, window.appState, window.state,
+      window.tfState, window.HQ_STATE, window.hqState, window.hqPriceMap,
+      window.shopPriceMap, window.shopStock, window.hqStock, window.branchStock
+    ];
+    sources.forEach((src) => deepHarvestStock(src, rawItems, priceMap, 0));
+
+    [CLOUD_KEY, STORAGE_KEY].forEach((lsKey) => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(lsKey) || "null");
+        if (parsed) deepHarvestStock(parsed, rawItems, priceMap, 0);
+      } catch {}
+    });
+
+    readBoxesFallback().forEach((b) => rawItems.push(b));
+
+    const merged = new Map();
+    rawItems.forEach((item) => {
+      const k = norm(item.name);
+      if (!k) return;
+      const prev = merged.get(k);
+      const looseK = normLoose(item.name);
+      const resolvedPrice =
+        item.price ||
+        priceMap[k] ||
+        Object.entries(priceMap).find(([pk]) => pk.includes(k) || k.includes(pk) || (looseK && normLoose(pk) === looseK))?.[1] ||
+        prev?.price ||
+        0;
+
+      merged.set(k, {
+        name: item.name,
+        code: item.code || prev?.code || "",
+        qty: prev ? Math.max(prev.qty, item.qty) : item.qty,
+        price: resolvedPrice,
+        type: item.type || prev?.type || "phone"
+      });
+    });
+
+    return Array.from(merged.values());
+  };
+
   function collectPriceMap() {
     const map = new Map();
     const looseMap = new Map();
-    const put = (name, price) => {
-      const p = num(price);
-      if (!name || p <= 0) return;
-      const k = norm(name);
-      map.set(k, p);
-      const lk = normLoose(name);
-      if (lk) looseMap.set(lk, p);
-    };
-
-    const globals = [
-      window.POS_STATE, window.posState, window.appState, window.state,
-      window.tfState, window.HQ_STATE, window.hqState
-    ].filter((x) => x && typeof x === "object");
-
-    globals.forEach((g) => {
-      [g.prices, g.priceMap, g.hqPrices, g.shopPrices, g.itemPrices].forEach((obj) => {
-        if (obj && typeof obj === "object") Object.entries(obj).forEach(([k, v]) => put(k, v));
-      });
-      [g.stock, g.items, g.inventory, g.catalog, g.products].forEach((arr) => {
-        if (Array.isArray(arr)) {
-          arr.forEach((s) => put(s?.name || s?.itemName || s?.title || s?.model || s?.productName, extractUnitPrice(s)));
-        }
-      });
+    window.tfGetConnectedHQStock().forEach((item) => {
+      if (item.price > 0) {
+        map.set(norm(item.name), item.price);
+        const lk = normLoose(item.name);
+        if (lk) looseMap.set(lk, item.price);
+      }
     });
-
-    [window.hqPriceMap, window.shopPriceMap, window.priceMap, state.prices].forEach((obj) => {
-      if (obj && typeof obj === "object") Object.entries(obj).forEach(([k, v]) => put(k, v));
-    });
-
-    const cloud = readCloudPayload();
-    if (cloud) {
-      [cloud.prices, cloud.priceMap, cloud.hqPrices, cloud.shopPrices].forEach((obj) => {
-        if (obj && typeof obj === "object") Object.entries(obj).forEach(([k, v]) => put(k, v));
-      });
-      [cloud.stock, cloud.items, cloud.inventory, cloud.catalog].forEach((arr) => {
-        if (Array.isArray(arr)) {
-          arr.forEach((s) => put(s?.name || s?.itemName || s?.title || s?.model || s?.productName, extractUnitPrice(s)));
-        }
-      });
-    }
-
-    (state.stock || []).forEach((s) => put(s?.name || s?.model, extractUnitPrice(s)));
     return { map, looseMap };
   }
 
@@ -2792,45 +2880,13 @@
       if (k.includes(key) || key.includes(k)) return v;
     }
     for (const [k, v] of looseMap.entries()) {
-      if (lk && (k.includes(lk) || lk.includes(k))) return v;
+      if (lk && (k.includes(lk) || looseKeyMatches(lk, k))) return v;
     }
     return 0;
   }
 
-  function getUnifiedCatalog() {
-    const priceMaps = collectPriceMap();
-    const found = new Map();
-
-    const addEntry = (raw, sourcePriority) => {
-      if (!raw || typeof raw !== "object") return;
-      const name = String(raw.name || raw.itemName || raw.title || raw.model || raw.productName || "").trim();
-      if (!name || BAD_STOCK_PATTERN.test(name)) return;
-      const key = norm(name);
-      const qty = Math.max(0, num(raw.qty ?? raw.stock ?? raw.balance ?? raw.count));
-      const price = extractUnitPrice(raw) || findPriceForName(name, priceMaps);
-      const code = String(raw.code || raw.sku || raw.barcode || raw.imei || "").trim();
-      const prev = found.get(key);
-      if (!prev || sourcePriority >= prev._p) {
-        found.set(key, {
-          name,
-          code: code || prev?.code || "",
-          qty: prev && sourcePriority === prev._p ? Math.max(prev.qty, qty) : qty,
-          price: price || prev?.price || 0,
-          type: raw.type || prev?.type || "phone",
-          _p: sourcePriority
-        });
-      }
-    };
-
-    const g = window.POS_STATE || window.posState || window.appState || window.state || {};
-    [g.stock, g.items, g.inventory, window.shopStock, window.branchStock].forEach((arr) => {
-      if (Array.isArray(arr)) arr.forEach((r) => addEntry(r, 1));
-    });
-    const cloud = readCloudPayload();
-    if (cloud && Array.isArray(cloud.stock)) cloud.stock.forEach((r) => addEntry(r, 2));
-    if (Array.isArray(state.stock)) state.stock.forEach((r) => addEntry(r, 3));
-
-    return Array.from(found.values()).map(({ _p, ...item }) => item);
+  function looseKeyMatches(a, b) {
+    return a && b && (a.includes(b) || b.includes(a));
   }
 
   function deductStockEverywhere(itemName, soldQty) {
@@ -2842,9 +2898,9 @@
       if (!Array.isArray(arr)) return;
       arr.forEach((raw) => {
         if (!raw || typeof raw !== "object") return;
-        const n = norm(raw.name || raw.itemName || raw.title || raw.model || "");
+        const n = norm(extractName(raw));
         if (n !== targetKey && normLoose(n) !== targetLoose) return;
-        const field = ["qty", "stock", "balance", "count"].find((k) => raw[k] !== undefined);
+        const field = ["qty", "stock", "balance", "count", "quantity"].find((k) => raw[k] !== undefined);
         if (field) raw[field] = Math.max(0, num(raw[field]) - q);
         else raw.qty = 0;
       });
@@ -2865,7 +2921,7 @@
   }
 
   function saveState(broadcast = true) {
-    const catalog = getUnifiedCatalog();
+    const catalog = window.tfGetConnectedHQStock();
     if (catalog.length) state.stock = catalog;
     const mergedPrices = {};
     catalog.forEach((item) => {
@@ -2953,7 +3009,7 @@
     if (!picker || !inp) return;
     const q = norm(filterText);
     const tokens = q.split(/\s+/).filter(Boolean);
-    const list = getUnifiedCatalog();
+    const list = window.tfGetConnectedHQStock();
     const matched = tokens.length
       ? list.filter((p) => tokens.every((t) => norm(`${p.name} ${p.code}`).includes(t)))
       : list;
@@ -2985,7 +3041,7 @@
       if (priceInp) priceInp.value = "";
       return;
     }
-    const list = getUnifiedCatalog();
+    const list = window.tfGetConnectedHQStock();
     const match = list.find((s) => s.code && norm(s.code) === q) || list.find((s) => norm(s.name).includes(q));
     if (match) {
       if (nameInp) nameInp.value = match.name;
@@ -3001,7 +3057,7 @@
     const unitPrice = num(price) || findPriceForName(item.name, collectPriceMap());
     if (unitPrice <= 0) return alert("Bei ya bidhaa haijapatikana kwenye stock ya HQ.");
 
-    const list = getUnifiedCatalog();
+    const list = window.tfGetConnectedHQStock();
     const stockItem = list.find((s) => norm(s.name) === norm(item.name) || normLoose(s.name) === normLoose(item.name));
     if (stockItem && stockItem.qty < q) return alert("Stock haitoshi kwa idadi hii.");
 
@@ -3201,7 +3257,7 @@
     autoFillAccessoryFromStock();
     populateAgentList();
 
-    const catalog = getUnifiedCatalog();
+    const catalog = window.tfGetConnectedHQStock();
     renderBoxesStrip(catalog);
 
     const currentPhoneName = document.getElementById("sh_left_name_inp")?.value || "";
@@ -3294,7 +3350,7 @@
     if (!e.target) return;
     if (e.target.id === "sh_left_name_inp") {
       tfFastPhonePicker(e.target.value);
-      const catalog = getUnifiedCatalog();
+      const catalog = window.tfGetConnectedHQStock();
       const match =
         catalog.find((p) => norm(p.name) === norm(e.target.value)) ||
         { name: e.target.value, qty: 0, price: findPriceForName(e.target.value, collectPriceMap()) };
@@ -3302,7 +3358,7 @@
     }
     if (e.target.id === "sh_left_qty_inp") {
       const name = document.getElementById("sh_left_name_inp")?.value || "";
-      const catalog = getUnifiedCatalog();
+      const catalog = window.tfGetConnectedHQStock();
       const match =
         catalog.find((p) => norm(p.name) === norm(name)) ||
         { name, qty: 0, price: findPriceForName(name, collectPriceMap()) };
@@ -3464,8 +3520,8 @@
     if (Array.isArray(stock)) {
       state.stock = stock.filter((x) => !BAD_STOCK_PATTERN.test(String(x?.name || x?.model || "")));
       state.stock.forEach((s) => {
-        const name = String(s?.name || s?.model || "").trim();
-        const p = extractUnitPrice(s);
+        const name = extractName(s);
+        const p = extractPrice(s);
         if (name && p > 0) state.prices[norm(name)] = p;
       });
     }
@@ -3485,10 +3541,9 @@
     const inp = document.getElementById("sh_left_name_inp");
     if (inp && q) inp.value = q;
     tfFastPhonePicker(inp ? inp.value : q);
-    return getUnifiedCatalog();
+    return window.tfGetConnectedHQStock();
   };
 
-  // Amri ya mwisho ya kufuta historia, stoku, na kumbukumbu zote baada ya mfumo kukamilika
   window.tfWipeAllHistoryAndStockForever = function (confirmWord) {
     if (String(confirmWord || "").trim().toUpperCase() !== "MAISHA") {
       return { ok: false, reason: "Andika 'MAISHA' kuthibitisha ufute historia na stoku zote." };
@@ -3515,7 +3570,7 @@
     if (currentName && num(priceInp?.dataset?.unitPrice) <= 0) {
       const p = findPriceForName(currentName, collectPriceMap());
       if (p > 0) {
-        const match = getUnifiedCatalog().find((x) => norm(x.name) === norm(currentName)) || { name: currentName, qty: 0, price: p };
+        const match = window.tfGetConnectedHQStock().find((x) => norm(x.name) === norm(currentName)) || { name: currentName, qty: 0, price: p };
         syncLeftPhonePrice(match);
       }
     }
