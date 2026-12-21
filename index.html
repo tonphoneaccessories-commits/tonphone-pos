@@ -7708,52 +7708,244 @@
           }
         });
 
-        /* CODE AUTO-FILL KWA BARCODE / IMEI ZOTE */
-        attachAutoCodeFill("sm_acc_code", "sm_acc_type", "sm_acc_price", function() { return true; });
-        attachAutoCodeFill("st_acc_code_inp", "st_acc_name_inp", "st_acc_price_inp", function() { return true; });
-        attachAutoCodeFill("sh_left_code_inp", "sh_left_name_inp", "sh_left_price_inp", function(st) {
-          var s = loadSession();
-          return s && st.branch_id === s.branch_id;
-        });
-        attachAutoCodeFill("sh_right_code_inp", "sh_right_name_inp", "sh_right_price_inp", function(st) {
-          var s = loadSession();
-          return s && st.branch_id === s.branch_id;
-        });
-        attachAutoCodeFill("pt_phone_imei1_inp", "pt_phone_name_inp", "pt_phone_price_inp", function(st) {
-          var s = loadSession();
-          return s && normEmpId(st.assigned_emp_id) === normEmpId(s.emp_id);
-        });
-        attachAutoCodeFill("pt_acc_code1_inp", "pt_acc_name_inp", "pt_acc_price_inp", function(st) {
-          var s = loadSession();
-          return s && normEmpId(st.assigned_emp_id) === normEmpId(s.emp_id);
+              /* CODE AUTO-FILL KWA BARCODE ZA ACCESSORIES PEKEE (IMEI IMEONDOLEWA) */
+      function initAccessoryBarcodeAutoFill() {
+        var bindings = [
+          ["sm_acc_code", "sm_acc_type", "sm_acc_price", function() { return true; }],
+          ["st_acc_code_inp", "st_acc_name_inp", "st_acc_price_inp", function() { return true; }],
+          ["sh_left_code_inp", "sh_left_name_inp", "sh_left_price_inp", function(st) {
+            var s = typeof loadSession === "function" ? loadSession() : null;
+            return Boolean(s && st && st.branch_id === s.branch_id);
+          }],
+          ["sh_right_code_inp", "sh_right_name_inp", "sh_right_price_inp", function(st) {
+            var s = typeof loadSession === "function" ? loadSession() : null;
+            return Boolean(s && st && st.branch_id === s.branch_id);
+          }],
+          ["pt_acc_code1_inp", "pt_acc_name_inp", "pt_acc_price_inp", function(st) {
+            var s = typeof loadSession === "function" ? loadSession() : null;
+            return Boolean(s && st && normEmpId(st.assigned_emp_id) === normEmpId(s.emp_id));
+          }]
+        ];
+
+        bindings.forEach(function(b) {
+          try {
+            if (typeof attachAutoCodeFill === "function") {
+              attachAutoCodeFill(b[0], b[1], b[2], b[3]);
+            }
+          } catch (err) {}
         });
       }
 
-      function renderAll() {
-        updateAllSwahiliClocks();
-        renderOuterPromoAd();
-        renderHqDirectoryAndRequests();
-        renderStockAnd300Boxes();
-        renderCommissionAndMadukaPages();
-        renderPortalsForRoles();
-        renderSalesOrderRows("hq_so_items_tbody", soRows, "hq_so_grand_total", false);
-        renderSalesOrderRows("adm_so_items_tbody", admSoRows, "adm_so_grand_total", true);
+      /* STOKI YA SIMU HQ (JINA PEKEE BILA IMEI) + WAKALA KUCHAGUA & LIVE SYNC */
+      var TONYFONE_LIVE_CHANNEL = (typeof BroadcastChannel !== "undefined")
+        ? new BroadcastChannel("tonphone_pos_live_sync")
+        : null;
 
+      function getHqPhoneStockList() {
+        if (typeof state === "undefined" || !state) return [];
+        if (!Array.isArray(state.hqPhoneStock)) state.hqPhoneStock = [];
+        return state.hqPhoneStock.filter(function(p) { return p && p.name; });
+      }
+
+      function normalizePhoneNameKey(name) {
+        return String(name || "").trim().toLowerCase();
+      }
+
+      function upsertHqPhoneNameOnly(phoneName, qtyDelta, unitPrice) {
+        var cleanName = String(phoneName || "").trim();
+        if (!cleanName) return null;
+        var list = getHqPhoneStockList();
+        var key = normalizePhoneNameKey(cleanName);
+        var item = list.find(function(p) { return normalizePhoneNameKey(p.name) === key; });
+
+        if (!item) {
+          item = {
+            id: "hq_ph_" + key.replace(/[^a-z0-9]+/g, "_"),
+            name: cleanName,
+            qty: 0,
+            price: 0,
+            source: "HQ_NAME_ONLY",
+            updated_at: new Date().toISOString()
+          };
+          list.push(item);
+        }
+
+        var nextQty = Math.max(0, Number(item.qty || 0) + Number(qtyDelta || 0));
+        item.qty = nextQty;
+        if (Number(unitPrice) > 0) {
+          item.price = Number(unitPrice);
+        }
+        item.updated_at = new Date().toISOString();
+        return item;
+      }
+
+      function emitLiveStateSync(reason) {
+        try {
+          if (typeof save === "function") save();
+        } catch (err) {}
+
+        var payload = {
+          type: "TONPHONE_LIVE_SYNC",
+          reason: reason || "sync",
+          at: Date.now(),
+          hqPhoneStock: getHqPhoneStockList()
+        };
+
+        try {
+          if (TONYFONE_LIVE_CHANNEL) TONYFONE_LIVE_CHANNEL.postMessage(payload);
+        } catch (err) {}
+
+        try {
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem("tonphone_pos_live_sync_ping", JSON.stringify(payload));
+          }
+        } catch (err) {}
+
+        try {
+          if (typeof pullLiveStateFromSupabase === "function") {
+            pullLiveStateFromSupabase(false);
+          }
+        } catch (err) {}
+      }
+
+      function refreshAgentPhoneChooserAndReadout(selectedName) {
+        var sel = document.getElementById("pt_phone_choose_inp") || document.getElementById("pt_phone_name_inp");
+        var qtyEl = document.getElementById("pt_phone_stock_qty") || document.getElementById("pt_phone_avail_qty");
+        var priceEl = document.getElementById("pt_phone_price_inp");
+        var stock = getHqPhoneStockList();
+
+        if (sel && sel.tagName === "SELECT") {
+          var currentVal = selectedName || sel.value;
+          sel.innerHTML = '<option value="">-- Chagua Simu (HQ Live) --</option>' + stock.map(function(p) {
+            return '<option value="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + ' (' + Number(p.qty || 0) + ' pc)</option>';
+          }).join("");
+          if (currentVal) sel.value = currentVal;
+        }
+
+        var activeName = selectedName || (sel ? sel.value : "");
+        var found = stock.find(function(p) { return normalizePhoneNameKey(p.name) === normalizePhoneNameKey(activeName); });
+
+        if (qtyEl) {
+          var qText = found ? String(Number(found.qty || 0)) + " pc" : "0 pc";
+          if ("value" in qtyEl && qtyEl.tagName === "INPUT") qtyEl.value = qText;
+          else qtyEl.textContent = qText;
+        }
+        if (priceEl) {
+          var priceVal = found ? Number(found.price || 0) : 0;
+          if ("value" in priceEl) priceEl.value = priceVal > 0 ? String(priceVal) : "";
+          else priceEl.textContent = "TZS " + money(priceVal);
+        }
+      }
+
+      function bindHqAndAgentLivePhoneFlow() {
+        var hqSaveBtn = document.getElementById("hq_save_phone_name_btn") || document.getElementById("sm_save_phone_name_btn");
+        if (hqSaveBtn && !hqSaveBtn.dataset.liveBound) {
+          hqSaveBtn.dataset.liveBound = "1";
+          hqSaveBtn.addEventListener("click", function() {
+            var nameInp = document.getElementById("sm_phone_name_inp") || document.getElementById("st_phone_name_inp");
+            var qtyInp = document.getElementById("sm_phone_qty_inp") || document.getElementById("st_phone_qty_inp");
+            var priceInp = document.getElementById("sm_phone_price_inp") || document.getElementById("st_phone_price_inp");
+            if (!nameInp || !String(nameInp.value || "").trim()) return;
+
+            upsertHqPhoneNameOnly(
+              nameInp.value,
+              Math.max(1, Number((qtyInp && qtyInp.value) || 1)),
+              Number((priceInp && priceInp.value) || 0)
+            );
+            emitLiveStateSync("hq-phone-name-added");
+            renderAll();
+          });
+        }
+
+        var agentChoose = document.getElementById("pt_phone_choose_inp") || document.getElementById("pt_phone_name_inp");
+        if (agentChoose && !agentChoose.dataset.liveBound) {
+          agentChoose.dataset.liveBound = "1";
+          agentChoose.addEventListener("change", function() {
+            refreshAgentPhoneChooserAndReadout(agentChoose.value);
+          });
+        }
+
+        var agentSellBtn = document.getElementById("pt_sell_phone_btn") || document.getElementById("ptSellAgentPhoneItem");
+        if (agentSellBtn && !agentSellBtn.dataset.liveBound) {
+          agentSellBtn.dataset.liveBound = "1";
+          agentSellBtn.addEventListener("click", function() {
+            var chosen = agentChoose ? String(agentChoose.value || "").trim() : "";
+            var sellQtyInp = document.getElementById("pt_phone_sell_qty_inp");
+            var sellQty = Math.max(1, Number((sellQtyInp && sellQtyInp.value) || 1));
+            var item = getHqPhoneStockList().find(function(p) { return normalizePhoneNameKey(p.name) === normalizePhoneNameKey(chosen); });
+            if (!item || Number(item.qty || 0) < sellQty) return;
+
+            upsertHqPhoneNameOnly(item.name, -sellQty, item.price);
+            emitLiveStateSync("agent-phone-sale");
+            renderAll();
+          });
+        }
+
+        if (TONYFONE_LIVE_CHANNEL && !TONYFONE_LIVE_CHANNEL._tonBound) {
+          TONYFONE_LIVE_CHANNEL._tonBound = true;
+          TONYFONE_LIVE_CHANNEL.onmessage = function(ev) {
+            var data = ev && ev.data;
+            if (!data || data.type !== "TONPHONE_LIVE_SYNC") return;
+            if (Array.isArray(data.hqPhoneStock) && typeof state !== "undefined" && state) {
+              state.hqPhoneStock = data.hqPhoneStock;
+            }
+            renderAll();
+          };
+        }
+
+        if (typeof window !== "undefined" && !window._tonStorageLiveBound) {
+          window._tonStorageLiveBound = true;
+          window.addEventListener("storage", function(ev) {
+            if (ev.key !== "tonphone_pos_live_sync_ping" || !ev.newValue) return;
+            try {
+              var data = JSON.parse(ev.newValue);
+              if (data && Array.isArray(data.hqPhoneStock) && typeof state !== "undefined" && state) {
+                state.hqPhoneStock = data.hqPhoneStock;
+                renderAll();
+              }
+            } catch (err) {}
+          });
+        }
+      }
+
+      function renderAll() {
+        var safeRun = function(fn) {
+          try {
+            if (typeof fn === "function") fn();
+          } catch (err) {}
+        };
+
+        safeRun(updateAllSwahiliClocks);
+        safeRun(renderOuterPromoAd);
+        safeRun(renderHqDirectoryAndRequests);
+        safeRun(renderStockAnd300Boxes);
+        safeRun(renderCommissionAndMadukaPages);
+        safeRun(renderPortalsForRoles);
+        safeRun(function() { renderSalesOrderRows("hq_so_items_tbody", soRows, "hq_so_grand_total", false); });
+        safeRun(function() { renderSalesOrderRows("adm_so_items_tbody", admSoRows, "adm_so_grand_total", true); });
+
+        var orders = (typeof state !== "undefined" && state && Array.isArray(state.orders)) ? state.orders : [];
         var hqSaleNo = document.getElementById("hq_so_saleno_inp");
         var admSaleNo = document.getElementById("adm_so_saleno_inp");
-        var nextNo = String((state.orders || []).length + 1);
+        var nextNo = String(orders.length + 1);
         if (hqSaleNo) hqSaleNo.value = nextNo;
         if (admSaleNo) admSaleNo.value = nextNo;
 
         var ordCnt = document.getElementById("hq_saved_orders_count");
         var ordList = document.getElementById("hq_saved_orders_list");
-        if (ordCnt) ordCnt.textContent = String((state.orders || []).length);
+        if (ordCnt) ordCnt.textContent = String(orders.length);
         if (ordList) {
-          ordList.innerHTML = (state.orders || []).map(function(o) {
-            return '<div class="history-entry-card"><b>Oda #' + o.order_no + '</b> — ' + escapeHtml(o.supplier_name) + ' (' + escapeHtml(o.date_str || "-") + ')<br>Jumla: <b>TZS ' + money(o.total_amount) + '</b></div>';
+          ordList.innerHTML = orders.map(function(o) {
+            return '<div class="history-entry-card"><b>Oda #' + escapeHtml(o.order_no) + '</b> — ' + escapeHtml(o.supplier_name) + ' (' + escapeHtml(o.date_str || "-") + ')<br>Jumla: <b>TZS ' + money(o.total_amount) + '</b></div>';
           }).join("") || "Hakuna oda iliyohifadhiwa bado.";
         }
+
+        safeRun(refreshAgentPhoneChooserAndReadout);
       }
+
+      initAccessoryBarcodeAutoFill();
+      bindHqAndAgentLivePhoneFlow();
+
 
             /* DISPATCHER YA VITUFE VYOTE (data-act & data-pg) */
       function scrollTrackToSlide(trackId, idx) {
