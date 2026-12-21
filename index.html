@@ -7062,7 +7062,6 @@
         }
       }
 
-      function renderStockAnd300Boxes() {
         /* 1. STOK YA DUKA (UKURASA 2 & 3) */
         var shopLbl = String((document.getElementById("sm_target_shop_search") || {}).value || "").trim();
         var br = findBranchByLabel(shopLbl);
@@ -7604,14 +7603,61 @@
         bindChooseDropdown("sm_p3_shop_search", "sm_p3_shop_picker", getShopsOptions);
 
         /* STOCK ZA MAWAKALA CHOOSE BINDINGS */
-        bindChooseDropdown("st_target_entity_search", "st_target_entity_picker_list", getAgentsOptions, function() { renderStockAnd300Boxes(); });
-        bindChooseDropdown("st_elec_cat", "st_elec_cat_picker", function() {
-          return ELECTRIC_CATS.map(function(c) { return { value: c, label: c }; });
-        });
-        bindChooseDropdown("st_name", "st_name_picker", getAllProductsOptions);
-        bindChooseDropdown("st_acc_name_inp", "st_acc_name_picker", getAllProductsOptions);
-        bindChooseDropdown("st_filter_product_inp", "st_filter_product_picker_list", getAllProductsOptions, function() { renderStockAnd300Boxes(); });
-        bindChooseDropdown("st_p3_agent_search", "st_p3_agent_picker", getAgentsOptions);
+function initAgentStockChooseBindings() {
+  function safeCall(fnName) {
+    try {
+      var fn = window[fnName];
+      if (typeof fn === "function") fn();
+    } catch (err) {}
+  }
+
+  function safeOptions(fnName) {
+    try {
+      var fn = window[fnName];
+      if (typeof fn === "function") {
+        var res = fn();
+        return Array.isArray(res) ? res : [];
+      }
+    } catch (err) {}
+    return [];
+  }
+
+  if (typeof bindChooseDropdown !== "function") return;
+
+  bindChooseDropdown("st_target_entity_search", "st_target_entity_picker_list", function() {
+    return safeOptions("getAgentsOptions");
+  }, function() {
+    safeCall("renderStockAnd300Boxes");
+  });
+
+  bindChooseDropdown("st_elec_cat", "st_elec_cat_picker", function() {
+    var cats = Array.isArray(typeof ELECTRIC_CATS !== "undefined" ? ELECTRIC_CATS : null) ? ELECTRIC_CATS : [];
+    return cats
+      .filter(function(c) { return c !== null && c !== undefined && String(c).trim() !== ""; })
+      .map(function(c) {
+        var val = String(c).trim();
+        return { value: val, label: val };
+      });
+  });
+
+  bindChooseDropdown("st_name", "st_name_picker", function() {
+    return safeOptions("getAllProductsOptions");
+  });
+
+  bindChooseDropdown("st_acc_name_inp", "st_acc_name_picker", function() {
+    return safeOptions("getAllProductsOptions");
+  });
+
+  bindChooseDropdown("st_filter_product_inp", "st_filter_product_picker_list", function() {
+    return safeOptions("getAllProductsOptions");
+  }, function() {
+    safeCall("renderStockAnd300Boxes");
+  });
+
+  bindChooseDropdown("st_p3_agent_search", "st_p3_agent_picker", function() {
+    return safeOptions("getAgentsOptions");
+  });
+}
 
               /* CAMISHEN & DUKA CHOOSE BINDINGS */
       function initCommissionAndMadukaBindings() {
@@ -7808,98 +7854,6 @@
           }).join("") || "Hakuna oda iliyohifadhiwa bado.";
         }
       }
-
-      /* KUANZISHA MFUMO */
-      var isPullingLiveState = false;
-
-      function setNoMbOverlaySafe(visible) {
-        if (typeof setNoMbOverlayState === "function") {
-          setNoMbOverlayState(Boolean(visible));
-        }
-      }
-
-      function syncLiveStateSafe(forceFull) {
-        if (isPullingLiveState) return;
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          setNoMbOverlaySafe(true);
-          return;
-        }
-        isPullingLiveState = true;
-        try {
-          var res = pullLiveStateFromSupabase(Boolean(forceFull));
-          if (res && typeof res.finally === "function") {
-            res.finally(function() {
-              isPullingLiveState = false;
-            });
-          } else {
-            isPullingLiveState = false;
-          }
-        } catch (err) {
-          isPullingLiveState = false;
-        }
-      }
-
-      if (typeof window !== "undefined") {
-        window.addEventListener("offline", function() {
-          setNoMbOverlaySafe(true);
-        });
-        window.addEventListener("online", function() {
-          setNoMbOverlaySafe(false);
-          syncLiveStateSafe(false);
-        });
-      }
-
-      try {
-        var savedLang = readMem(LANG_PREF_KEY) || "sw";
-        applyLanguageAcrossEntireApp(savedLang);
-      } catch (err) {}
-
-      try {
-        initAllChooseBindings();
-      } catch (err) {}
-
-      try {
-        initAccessoryBarcodeAutoFill();
-      } catch (err) {}
-
-      try {
-        updateAllSwahiliClocks();
-        setInterval(function() {
-          try {
-            updateAllSwahiliClocks();
-          } catch (err) {}
-        }, 1000);
-      } catch (err) {}
-
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setNoMbOverlaySafe(true);
-      } else {
-        setNoMbOverlaySafe(false);
-      }
-
-      try {
-        initSupabaseRealtimeChannel();
-      } catch (err) {}
-
-      syncLiveStateSafe(false);
-      setInterval(function() {
-        syncLiveStateSafe(false);
-      }, 15000);
-
-      try {
-        var existingSession = loadSession();
-        if (existingSession && existingSession.role) {
-          enterAuthenticatedWorkspace();
-        } else {
-          showPhoneAuthScreen();
-        }
-      } catch (err) {
-        showPhoneAuthScreen();
-      }
-    })();
-  </script>
-</body>
-</html>
 
               /* ODA & ADMIN & DUKA & WAKALA CHOOSE BINDINGS */
       function initAllChooseBindings() {
