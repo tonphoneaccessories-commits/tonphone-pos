@@ -7603,15 +7603,399 @@
         bindChooseDropdown("sm_scroll_product_type_inp", "sm_scroll_product_picker_list", getAllProductsOptions, function() { renderStockAnd300Boxes(); });
         bindChooseDropdown("sm_p3_shop_search", "sm_p3_shop_picker", getShopsOptions);
 
-        /* STOCK ZA MAWAKALA CHOOSE BINDINGS */
-        bindChooseDropdown("st_target_entity_search", "st_target_entity_picker_list", getAgentsOptions, function() { renderStockAnd300Boxes(); });
-        bindChooseDropdown("st_elec_cat", "st_elec_cat_picker", function() {
-          return ELECTRIC_CATS.map(function(c) { return { value: c, label: c }; });
-        });
-        bindChooseDropdown("st_name", "st_name_picker", getAllProductsOptions);
-        bindChooseDropdown("st_acc_name_inp", "st_acc_name_picker", getAllProductsOptions);
-        bindChooseDropdown("st_filter_product_inp", "st_filter_product_picker_list", getAllProductsOptions, function() { renderStockAnd300Boxes(); });
-        bindChooseDropdown("st_p3_agent_search", "st_p3_agent_picker", getAgentsOptions);
+        /* STOCK ZA MAWAKALA CHOOSE BINDINGS & SAFE SYNC — TON PHONE ACCESSORIES (FINAL MERGED) */
+(function() {
+  var TON_STOCK_ROW_ID = "main";
+  var TON_STOCK_CHANNEL = "tonphone_pos_sync";
+  var tonStockRenderTimer = null;
+  var tonStockSyncLock = false;
+
+  function tonStockSb() {
+    return window.sb || window.supabaseClient || null;
+  }
+
+  function tonGetElectricCats() {
+    if (typeof window !== "undefined" && Array.isArray(window.ELECTRIC_CATS)) {
+      return window.ELECTRIC_CATS;
+    }
+    if (typeof ELECTRIC_CATS !== "undefined" && Array.isArray(ELECTRIC_CATS)) {
+      return ELECTRIC_CATS;
+    }
+    return [];
+  }
+
+  function tonGetStockOptions(fnRef, globalName) {
+    if (typeof fnRef === "function") {
+      try {
+        var r = fnRef();
+        return Array.isArray(r) ? r : [];
+      } catch (err) {
+        console.warn("TON PHONE ACCESSORIES stock options error:", globalName, err);
+        return [];
+      }
+    }
+    try {
+      var alt = window[globalName];
+      if (typeof alt === "function") {
+        var res = alt();
+        return Array.isArray(res) ? res : [];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function tonRenderStockLive() {
+    if (tonStockRenderTimer) clearTimeout(tonStockRenderTimer);
+    tonStockRenderTimer = setTimeout(function() {
+      tonStockRenderTimer = null;
+      try {
+        if (typeof renderStockAnd300Boxes === "function") {
+          renderStockAnd300Boxes();
+        }
+      } catch (err) {
+        console.warn("TON PHONE ACCESSORIES renderStockAnd300Boxes error:", err);
+      }
+    }, 120);
+  }
+
+  function tonBroadcastStock(source, extra) {
+    var payload = Object.assign(
+      { type: "stock_binding_live", source: source || "stock", at: Date.now() },
+      extra || {}
+    );
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        var bc = new BroadcastChannel(TON_STOCK_CHANNEL);
+        bc.postMessage(payload);
+        bc.close();
+      } catch (_) {}
+    }
+    try {
+      localStorage.setItem("tonphone_stock_live_ping", JSON.stringify(payload));
+    } catch (_) {}
+    try {
+      document.dispatchEvent(new CustomEvent("tonphone:live_state_changed", { detail: payload }));
+    } catch (_) {}
+  }
+
+  function tonBindStock(inputId, listId, optsFn, onPick) {
+    if (typeof bindChooseDropdown !== "function") return;
+    if (!document.getElementById(inputId) || !document.getElementById(listId)) return;
+
+    bindChooseDropdown(
+      inputId,
+      listId,
+      function() {
+        try {
+          var list = typeof optsFn === "function" ? optsFn() : [];
+          return Array.isArray(list) ? list : [];
+        } catch (err) {
+          console.warn("TON PHONE ACCESSORIES dropdown error:", inputId, err);
+          return [];
+        }
+      },
+      function(val, lbl) {
+        try {
+          if (typeof onPick === "function") onPick(val, lbl);
+        } catch (err) {
+          console.warn("TON PHONE ACCESSORIES callback error:", inputId, err);
+        }
+      }
+    );
+  }
+
+  function tonParseState(raw) {
+    var obj = raw || {};
+    if (typeof obj === "string") {
+      try { obj = JSON.parse(obj); } catch (_) { obj = {}; }
+    }
+    return (obj && typeof obj === "object") ? obj : {};
+  }
+
+  function tonNorm(v) {
+    return String(v == null ? "" : v).trim().toLowerCase();
+  }
+
+  function tonNum(v, fallback) {
+    var n = Number(v);
+    return isFinite(n) ? n : (fallback || 0);
+  }
+
+  function tonStockStamp(item) {
+    var raw = (item && (item.updated_at || item.last_sync_at || item.created_at || item.date)) || 0;
+    var t = new Date(raw).getTime();
+    return isNaN(t) ? 0 : t;
+  }
+
+  function tonStockKey(item, idx) {
+    if (!item || typeof item !== "object") return "idx:" + idx;
+    var imei = tonNorm(item.imei || item.serial || "");
+    if (imei) return "imei:" + imei;
+    var id = tonNorm(item.id || item.stock_id || item.sku || item.code || "");
+    var agent = tonNorm(item.agent_id || item.emp_id || item.owner_id || item.entity_id || "");
+    var name = tonNorm(item.name || item.product_name || item.model || "");
+    var cat = tonNorm(item.category || item.cat || "");
+    if (id || name) return ["k", agent, id, name, cat].join("|");
+    return "idx:" + idx;
+  }
+
+  function tonMergeStockArray(cloudArr, localArr) {
+    var map = new Map();
+    var cList = Array.isArray(cloudArr) ? cloudArr : [];
+    var lList = Array.isArray(localArr) ? localArr : [];
+
+    for (var i = 0; i < cList.length; i++) {
+      var cItem = cList[i];
+      if (cItem && typeof cItem === "object") map.set(tonStockKey(cItem, i), cItem);
+    }
+
+    for (var j = 0; j < lList.length; j++) {
+      var lItem = lList[j];
+      if (!lItem || typeof lItem !== "object") continue;
+      var k = tonStockKey(lItem, j);
+      var prev = map.get(k);
+      if (!prev) {
+        map.set(k, lItem);
+      } else {
+        var merged = Object.assign({}, prev, lItem);
+        var lQty = lItem.qty != null ? tonNum(lItem.qty, null) : (lItem.quantity != null ? tonNum(lItem.quantity, null) : null);
+        var pQty = prev.qty != null ? tonNum(prev.qty, 0) : (prev.quantity != null ? tonNum(prev.quantity, 0) : 0);
+        if (lQty == null && pQty > 0) merged.qty = pQty;
+        else if (lQty != null && lQty < 0) merged.qty = 0;
+
+        if (tonStockStamp(prev) > tonStockStamp(lItem) && !lItem._forceStockSync) {
+          merged = Object.assign({}, lItem, prev, { qty: merged.qty });
+        }
+        map.set(k, merged);
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  function tonMergeAgentStockMap(cloudMap, localMap) {
+    var out = {};
+    var cObj = (cloudMap && typeof cloudMap === "object") ? cloudMap : {};
+    var lObj = (localMap && typeof localMap === "object") ? localMap : {};
+    var keys = new Set(Object.keys(cObj).concat(Object.keys(lObj)));
+
+    keys.forEach(function(k) {
+      var cVal = cObj[k];
+      var lVal = lObj[k];
+      if (Array.isArray(cVal) || Array.isArray(lVal)) {
+        out[k] = tonMergeStockArray(cVal, lVal);
+      } else if (cVal && lVal && typeof cVal === "object" && typeof lVal === "object") {
+        out[k] = Object.assign({}, cVal, lVal);
+      } else {
+        out[k] = (lVal !== undefined) ? lVal : cVal;
+      }
+    });
+    return out;
+  }
+
+  function tonSetStockStatus(msg, color) {
+    var el = document.getElementById("ton_sync_agent_stock_status");
+    if (!el) return;
+    el.textContent = msg;
+    el.style.color = color || "";
+  }
+
+  function tonEnsureStockSyncButton() {
+    if (document.getElementById("ton_sync_agent_stock_btn")) return;
+    var anchor =
+      document.getElementById("st_filter_product_inp") ||
+      document.getElementById("st_target_entity_search");
+    if (!anchor || !anchor.parentNode) return;
+
+    var wrap = document.createElement("div");
+    wrap.style.cssText = "margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
+
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "ton_sync_agent_stock_btn";
+    btn.textContent = "Sawazisha Stock ya Mawakala (Local -> Supabase)";
+    btn.style.cssText = "background:#0f766e;color:#fff;padding:8px 12px;border:none;border-radius:8px;cursor:pointer;";
+
+    var status = document.createElement("span");
+    status.id = "ton_sync_agent_stock_status";
+    status.style.fontSize = "12px";
+
+    wrap.appendChild(btn);
+    wrap.appendChild(status);
+    anchor.parentNode.insertBefore(wrap, anchor.nextSibling);
+
+    btn.addEventListener("click", tonSyncAgentStockToSupabase);
+  }
+
+  async function tonSyncAgentStockToSupabase() {
+    if (tonStockSyncLock) return;
+
+    var btn = document.getElementById("ton_sync_agent_stock_btn");
+    var client = tonStockSb();
+    if (!client || typeof client.from !== "function") {
+      tonSetStockStatus("Supabase client haipo.", "#b91c1c");
+      return;
+    }
+
+    var localState = (typeof state === "object" && state) ? state : {};
+    var hasAgentStockArr = Array.isArray(localState.agentStock);
+    var hasAgentStockMap = localState.agentStocks && typeof localState.agentStocks === "object";
+    var hasStockArr = Array.isArray(localState.stock);
+
+    if (!hasAgentStockArr && !hasAgentStockMap && !hasStockArr) {
+      tonSetStockStatus("Hakuna stock ya mawakala kwenye local state.", "#d97706");
+      return;
+    }
+
+    tonStockSyncLock = true;
+    if (btn) btn.disabled = true;
+    tonSetStockStatus("Inasoma pos_live_state na kuunganisha stock...", "#334155");
+
+    try {
+      var readRes = await client
+        .from("pos_live_state")
+        .select("state_json")
+        .eq("id", TON_STOCK_ROW_ID)
+        .maybeSingle();
+      if (readRes.error) throw new Error(readRes.error.message || "Imeshindwa kusoma pos_live_state");
+
+      var cloudState = tonParseState(readRes.data && readRes.data.state_json);
+
+      var mergedAgentStock = hasAgentStockArr
+        ? tonMergeStockArray(cloudState.agentStock, localState.agentStock)
+        : cloudState.agentStock;
+      var mergedAgentStocks = hasAgentStockMap
+        ? tonMergeAgentStockMap(cloudState.agentStocks, localState.agentStocks)
+        : cloudState.agentStocks;
+      var mergedStock = hasStockArr
+        ? tonMergeStockArray(cloudState.stock, localState.stock)
+        : cloudState.stock;
+
+      var nextPayload = Object.assign({}, cloudState, {
+        agentStock: mergedAgentStock !== undefined ? mergedAgentStock : cloudState.agentStock,
+        agentStocks: mergedAgentStocks !== undefined ? mergedAgentStocks : cloudState.agentStocks,
+        stock: mergedStock !== undefined ? mergedStock : cloudState.stock,
+        sales: Array.isArray(cloudState.sales) && cloudState.sales.length ? cloudState.sales : localState.sales,
+        directBonuses: Array.isArray(cloudState.directBonuses) && cloudState.directBonuses.length
+          ? cloudState.directBonuses
+          : localState.directBonuses
+      });
+
+      var upRes = await client
+        .from("pos_live_state")
+        .upsert(
+          { id: TON_STOCK_ROW_ID, state_json: nextPayload, updated_at: new Date().toISOString() },
+          { onConflict: "id" }
+        );
+      if (upRes.error) throw new Error(upRes.error.message || "Imeshindwa kuhifadhi Supabase");
+
+      if (typeof state === "object" && state) {
+        if (mergedAgentStock !== undefined) state.agentStock = mergedAgentStock;
+        if (mergedAgentStocks !== undefined) state.agentStocks = mergedAgentStocks;
+        if (mergedStock !== undefined) state.stock = mergedStock;
+      }
+
+      var totalCount = Array.isArray(mergedAgentStock)
+        ? mergedAgentStock.length
+        : (mergedAgentStocks ? Object.keys(mergedAgentStocks).length : (Array.isArray(mergedStock) ? mergedStock.length : 0));
+
+      tonBroadcastStock("agent_stock_sync", { count: totalCount });
+      tonRenderStockLive();
+      tonSetStockStatus("Imesawazishwa (" + totalCount + " vipengele).", "#15803d");
+    } catch (err) {
+      tonSetStockStatus("Kosa: " + (err && err.message ? err.message : "jaribu tena"), "#b91c1c");
+    } finally {
+      tonStockSyncLock = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* Bindings zote za stock za mawakala na HQ */
+  tonBindStock(
+    "st_target_entity_search",
+    "st_target_entity_picker_list",
+    function() { return tonGetStockOptions(typeof getAgentsOptions === "function" ? getAgentsOptions : null, "getAgentsOptions"); },
+    function(val, lbl) { tonRenderStockLive(); tonBroadcastStock("st_target_entity_search", { value: val, label: lbl }); }
+  );
+  tonBindStock(
+    "st_elec_cat",
+    "st_elec_cat_picker",
+    function() {
+      return tonGetElectricCats().map(function(c) {
+        var s = String(c == null ? "" : c);
+        return { value: s, label: s };
+      });
+    },
+    function(val, lbl) { tonBroadcastStock("st_elec_cat", { value: val, label: lbl }); }
+  );
+  tonBindStock(
+    "st_name",
+    "st_name_picker",
+    function() { return tonGetStockOptions(typeof getAllProductsOptions === "function" ? getAllProductsOptions : null, "getAllProductsOptions"); },
+    function(val, lbl) { tonBroadcastStock("st_name", { value: val, label: lbl }); }
+  );
+  tonBindStock(
+    "st_acc_name_inp",
+    "st_acc_name_picker",
+    function() { return tonGetStockOptions(typeof getAllProductsOptions === "function" ? getAllProductsOptions : null, "getAllProductsOptions"); },
+    function(val, lbl) { tonBroadcastStock("st_acc_name_inp", { value: val, label: lbl }); }
+  );
+  tonBindStock(
+    "st_filter_product_inp",
+    "st_filter_product_picker_list",
+    function() { return tonGetStockOptions(typeof getAllProductsOptions === "function" ? getAllProductsOptions : null, "getAllProductsOptions"); },
+    function(val, lbl) { tonRenderStockLive(); tonBroadcastStock("st_filter_product_inp", { value: val, label: lbl }); }
+  );
+  tonBindStock(
+    "st_p3_agent_search",
+    "st_p3_agent_picker",
+    function() { return tonGetStockOptions(typeof getAgentsOptions === "function" ? getAgentsOptions : null, "getAgentsOptions"); },
+    function(val, lbl) { tonBroadcastStock("st_p3_agent_search", { value: val, label: lbl }); }
+  );
+
+  tonEnsureStockSyncButton();
+
+  /* Usomaji wa live kote (BroadcastChannel, storage, custom event, Supabase Realtime) */
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      var bc = new BroadcastChannel(TON_STOCK_CHANNEL);
+      bc.onmessage = function(ev) {
+        var msg = ev && ev.data;
+        if (!msg) return;
+        if (
+          msg.type === "stock_binding_live" ||
+          msg.type === "directBonuses_synced" ||
+          msg.type === "bonus_reset_30_1800" ||
+          msg.type === "state_updated"
+        ) {
+          tonRenderStockLive();
+        }
+      };
+    } catch (_) {}
+  }
+
+  window.addEventListener("storage", function(ev) {
+    if (!ev) return;
+    if (ev.key === "tonphone_stock_live_ping" || ev.key === "staffPortalState_v1") {
+      tonRenderStockLive();
+    }
+  });
+
+  document.addEventListener("tonphone:live_state_changed", function() {
+    tonRenderStockLive();
+  });
+
+  var sb = tonStockSb();
+  if (sb && typeof sb.channel === "function" && !window.__tonStockLiveSubbed) {
+    try {
+      window.__tonStockLiveSubbed = true;
+      sb.channel("tonphone_stock_bindings_live")
+        .on("postgres_changes", { event: "*", schema: "public", table: "pos_live_state" }, function() {
+          tonRenderStockLive();
+        })
+        .subscribe();
+    } catch (_) {}
+  }
+})();
 
         /* CAMISHEN & DUKA CHOOSE BINDINGS — TON PHONE ACCESSORIES (100% SAFE MERGED) */
 (function() {
