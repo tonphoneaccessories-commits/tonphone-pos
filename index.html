@@ -2792,6 +2792,83 @@
         return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
       }
 
+      function safeParse(raw, fallback) {
+        if (!raw) return fallback;
+        if (typeof raw === "object") return raw;
+        try { return JSON.parse(raw); } catch (_) { return fallback; }
+      }
+
+      function pickPhoneName(item) {
+        return String(
+          item?.name || item?.model || item?.phoneName || item?.itemName ||
+          item?.title || item?.product || item?.jina || ""
+        ).trim();
+      }
+
+      function pickQty(item) {
+        var v = item?.qty ?? item?.stock ?? item?.remaining ?? item?.rem ??
+                item?.balance ?? item?.count ?? item?.pc ?? item?.quantity ?? 0;
+        return Math.max(0, Number(v) || 0);
+      }
+
+      function pickPrice(item) {
+        var v = item?.price ?? item?.sellPrice ?? item?.sellingPrice ??
+                item?.retailPrice ?? item?.hqPrice ?? item?.bei ?? item?.amount ?? 0;
+        return Math.max(0, Number(v) || 0);
+      }
+
+      function normalizePhoneList(rawList) {
+        if (!Array.isArray(rawList)) return [];
+        var map = new Map();
+
+        rawList.forEach(function (it) {
+          if (!it || typeof it !== "object") return;
+          var kind = String(it.type || it.category || it.kind || it.group || "").toLowerCase();
+          if (kind.indexOf("acc") !== -1 || kind.indexOf("vifaa") !== -1) return;
+
+          var name = pickPhoneName(it);
+          if (!name) return;
+
+          var qty = pickQty(it);
+          var price = pickPrice(it);
+          var key = name.toLowerCase();
+
+          if (map.has(key)) {
+            var prev = map.get(key);
+            prev.qty += qty;
+            if (!prev.price && price) prev.price = price;
+          } else {
+            map.set(key, { name: name, qty: qty, price: price });
+          }
+        });
+
+        return Array.from(map.values());
+      }
+
+      function collectFromContainer(container, out) {
+        if (!container) return;
+        if (Array.isArray(container)) {
+          out.push.apply(out, container);
+          return;
+        }
+        if (typeof container !== "object") return;
+
+        ["phones", "phoneStock", "hqPhones", "agentPhones", "items", "stock", "stocks", "list"].forEach(function (k) {
+          if (Array.isArray(container[k])) out.push.apply(out, container[k]);
+        });
+
+        ["agentStocks", "agent_stocks", "wakalaStocks", "byAgent", "agents"].forEach(function (k) {
+          var bucket = container[k];
+          if (bucket && typeof bucket === "object") {
+            Object.keys(bucket).forEach(function (agentKey) {
+              var val = bucket[agentKey];
+              if (Array.isArray(val)) out.push.apply(out, val);
+              else if (val && typeof val === "object") collectFromContainer(val, out);
+            });
+          }
+        });
+      }
+
       var liveChannel = null;
       try {
         if (typeof BroadcastChannel !== "undefined") {
@@ -2809,13 +2886,63 @@
       }
 
       function getHQPhoneStock() {
-        try {
-          var arr = JSON.parse(localStorage.getItem("hq_phone_stock_list") || "[]");
-          return Array.isArray(arr) ? arr : [];
-        } catch (_) {
-          return [];
+        var collected = [];
+
+        var directKeys = [
+          "hq_phone_stock_list",
+          "hq_agent_phone_stocks",
+          "agent_phone_stocks",
+          "wakala_phone_stock",
+          "hq_stock_phones",
+          "tf_agent_phone_stocks"
+        ];
+        directKeys.forEach(function (k) {
+          collectFromContainer(safeParse(localStorage.getItem(k), null), collected);
+        });
+
+        for (var i = 0; i < localStorage.length; i++) {
+          var lsKey = localStorage.key(i) || "";
+          var low = lsKey.toLowerCase();
+          if (
+            low.indexOf("pos_live_state") !== -1 ||
+            (low.indexOf("stock") !== -1 && (
+              low.indexOf("hq") !== -1 ||
+              low.indexOf("agent") !== -1 ||
+              low.indexOf("wakala") !== -1 ||
+              low.indexOf("phone") !== -1
+            ))
+          ) {
+            var parsed = safeParse(localStorage.getItem(lsKey), null);
+            if (parsed && parsed.payload) collectFromContainer(parsed.payload, collected);
+            if (parsed && parsed.data) collectFromContainer(parsed.data, collected);
+            collectFromContainer(parsed, collected);
+          }
         }
+
+        var globals = [
+          window.pos_live_state,
+          window.POS_LIVE_STATE,
+          window.hqState,
+          window.HQ_STATE,
+          window.appState,
+          window.tfState
+        ];
+        globals.forEach(function (g) {
+          if (!g) return;
+          collectFromContainer(g, collected);
+          if (g.payload) collectFromContainer(g.payload, collected);
+          if (g.data) collectFromContainer(g.data, collected);
+        });
+
+        var normalized = normalizePhoneList(collected);
+        try {
+          localStorage.setItem("hq_phone_stock_list", JSON.stringify(normalized));
+        } catch (_) {}
+
+        return normalized;
       }
+
+      window.getHQPhoneStock = getHQPhoneStock;
 
       function setHQPhoneStock(arr) {
         localStorage.setItem("hq_phone_stock_list", JSON.stringify(arr));
@@ -2876,7 +3003,7 @@
               var chosenPrice = Number(row.getAttribute("data-price") || 0);
               var chosenQty = Number(row.getAttribute("data-qty") || 0);
               nameInp.value = chosenName;
-              if (priceInp) priceInp.value = chosenPrice > 0 ? String(chosenPrice) : "";
+              if (priceInp && chosenPrice > 0) priceInp.value = String(chosenPrice);
               updatePhoneStockInfo({ name: chosenName, price: chosenPrice, qty: chosenQty });
               picker.style.display = "none";
             };
@@ -2884,7 +3011,7 @@
         }
       }
 
-      // Target & Bonus: hakuna kizuizi cha bidhaa; ikibadilishwa na HQ, bonasi inaanza upya bila kujijumlisha
+      // Target & Bonus: hakuna kizuizi cha bidhaa; target 0 haionyeshi bonasi ya zamani; ikibadilishwa huanza upya
       function syncTargetBonusFromHQ(hqData) {
         var box = document.getElementById("agentTargetBonusBox");
         var itemEl = document.getElementById("ag_tb_item_name");
@@ -2904,7 +3031,6 @@
         var signature = String(itemName).trim().toLowerCase() + "|" + targetQty + "|" + bonusAmt;
         var prevSignature = localStorage.getItem("hq_bonus_signature") || "";
         if (prevSignature && prevSignature !== signature) {
-          // HQ imebadilisha target/bonasi: anza upya bila kujumlisha bonasi ya zamani
           localStorage.setItem("ag_bonus_harvested", "0");
           localStorage.setItem("ag_current_harvested_bonus", "0");
         }
@@ -2913,7 +3039,7 @@
         var hist = getSalesHistory();
         var soldCountFromSales = hist.reduce(function (s, x) { return s + (Number(x.qty) || 1); }, 0);
         var storedReached = Number(localStorage.getItem("hq_target_reached") ?? (reachedEl ? reachedEl.textContent : 0)) || 0;
-        var reachedQty = Math.max(storedReached, soldCountFromSales);
+        var reachedQty = targetQty > 0 ? Math.max(storedReached, soldCountFromSales) : 0;
 
         var harvested = localStorage.getItem("ag_bonus_harvested") === "1";
 
@@ -2934,18 +3060,15 @@
           if (vunaBtn) vunaBtn.style.display = "none";
         }
 
-        // Kibox cha Bonus kinaonyesha bonasi ya mzunguko huu baada ya kuvunwa pekee
-        var currentHarvested = harvested ? Number(localStorage.getItem("ag_current_harvested_bonus") || bonusAmt) : 0;
+        var currentHarvested = (reachedTarget && harvested)
+          ? Number(localStorage.getItem("ag_current_harvested_bonus") || bonusAmt)
+          : 0;
         if (bonusStatEl) bonusStatEl.textContent = fmtTZS(currentHarvested);
       }
 
       function getSalesHistory() {
-        try {
-          var arr = JSON.parse(localStorage.getItem("ag_sales_history") || "[]");
-          return Array.isArray(arr) ? arr : [];
-        } catch (_) {
-          return [];
-        }
+        var arr = safeParse(localStorage.getItem("ag_sales_history"), []);
+        return Array.isArray(arr) ? arr : [];
       }
 
       function renderSalesAndStock() {
@@ -3092,6 +3215,11 @@
           var picker = document.getElementById("pt_phone_stock_picker_list");
           if (picker) picker.style.display = "block";
         });
+        phoneInp.addEventListener("click", function () {
+          renderPhonePickerRows(phoneInp.value);
+          var picker = document.getElementById("pt_phone_stock_picker_list");
+          if (picker) picker.style.display = "block";
+        });
         phoneInp.addEventListener("input", function () {
           var val = phoneInp.value.trim().toLowerCase();
           renderPhonePickerRows(val);
@@ -3117,6 +3245,28 @@
         });
       }
 
+      async function pullSupabasePhoneStock() {
+        try {
+          var sb = window.supabaseClient || window.sb || window.supabase;
+          if (!sb || typeof sb.from !== "function") return;
+          var res = await sb.from("pos_live_state").select("*").limit(5);
+          if (res && Array.isArray(res.data)) {
+            var rows = [];
+            res.data.forEach(function (row) {
+              collectFromContainer(row, rows);
+              collectFromContainer(row.payload, rows);
+              collectFromContainer(row.state, rows);
+              collectFromContainer(row.data, rows);
+            });
+            var norm = normalizePhoneList(rows);
+            if (norm.length) {
+              localStorage.setItem("hq_phone_stock_list", JSON.stringify(norm));
+              syncAllPortalLive();
+            }
+          }
+        } catch (_) {}
+      }
+
       function syncAllPortalLive() {
         syncTargetBonusFromHQ();
         renderPhonePickerRows(phoneInp ? phoneInp.value : "");
@@ -3126,8 +3276,12 @@
         if (nauliBox && nauliSaved > 0) nauliBox.textContent = fmtTZS(nauliSaved);
       }
 
+      window.syncAllPortalLive = syncAllPortalLive;
+
       syncAllPortalLive();
+      pullSupabasePhoneStock();
       setInterval(syncAllPortalLive, 2500);
+      setInterval(pullSupabasePhoneStock, 5000);
     })();
   </script>
 </div>
