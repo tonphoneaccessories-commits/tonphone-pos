@@ -7613,40 +7613,534 @@
         bindChooseDropdown("st_filter_product_inp", "st_filter_product_picker_list", getAllProductsOptions, function() { renderStockAnd300Boxes(); });
         bindChooseDropdown("st_p3_agent_search", "st_p3_agent_picker", getAgentsOptions);
 
-        /* CAMISHEN & DUKA CHOOSE BINDINGS */
-        bindChooseDropdown("cm_emp_search", "cm_emp_picker_list", getAgentsOptions, function() { renderCommissionAndMadukaPages(); });
-        bindChooseDropdown("md_universal_entity_search", "md_universal_entity_picker_list", getAllEntitiesOptions, function() { renderCommissionAndMadukaPages(); });
-        bindChooseDropdown("md_choose_agent_p1_search", "md_choose_agent_p1_picker", getAgentsOptions, function() { renderCommissionAndMadukaPages(); });
-        bindChooseDropdown("md_choose_shop_p1_search", "md_choose_shop_p1_picker", getShopsOptions, function() { renderCommissionAndMadukaPages(); });
-        bindChooseDropdown("md_choose_supplier_p1_search", "md_choose_supplier_p1_picker", getSuppliersOptions, function() { renderCommissionAndMadukaPages(); });
-        bindChooseDropdown("md_choose_admin_p1_search", "md_choose_admin_p1_picker", getAdminsOptions, function() { renderCommissionAndMadukaPages(); });
-        bindChooseDropdown("md_choose_admin_search", "md_choose_admin_picker_list", getAdminsOptions, function(val, lbl) {
-          var titleEl = document.getElementById("md_admin_3m_title");
-          if (titleEl) titleEl.textContent = lbl;
-        });
-        bindChooseDropdown("md_bonus_recipient_search", "md_bonus_recipient_picker_list", function() {
-          var r = String((document.getElementById("md_bonus_recipient_role_sel") || {}).value || "staff");
-          if (r === "shop") return getShopsOptions();
-          if (r === "supplier") return getSuppliersOptions();
-          if (r === "admin") return getAdminsOptions();
-          return getAgentsOptions();
-        });
-        bindChooseDropdown("md_bonus_target_product_search", "md_bonus_target_product_picker_list", getAllProductsOptions);
-        bindChooseDropdown("md_bonus_target_product2_search", "md_bonus_target_product2_picker_list", getAllProductsOptions);
-        bindChooseDropdown("md_p2_bonus_audit_name_search", "md_p2_bonus_audit_name_picker", function() {
-          var r = String((document.getElementById("md_p2_bonus_audit_role_sel") || {}).value || "staff");
-          if (r === "shop") return getShopsOptions();
-          if (r === "supplier") return getSuppliersOptions();
-          if (r === "admin") return getAdminsOptions();
-          return getAgentsOptions();
-        }, function(val, lbl) {
-          var out = document.getElementById("md_p2_bonus_audit_result_box");
-          if (!out) return;
-          var list = (state.directBonuses || []).filter(function(b) { return b && normEmpId(b.recipient_id) === normEmpId(val); });
-          var harv = list.filter(function(b) { return b.harvested; }).reduce(function(a, b) { return a + Number(b.bonus_amount || 0); }, 0);
-          var pend = list.filter(function(b) { return !b.harvested; }).reduce(function(a, b) { return a + Number(b.bonus_amount || 0); }, 0);
-          out.innerHTML = '<b>' + escapeHtml(lbl) + '</b><br>Zilizovunwa: <b style="color:#15803d;">TZS ' + money(harv) + '</b> • Ambazo Bado: <b style="color:#d97706;">TZS ' + money(pend) + '</b>';
-        });
+        /* CAMISHEN & DUKA CHOOSE BINDINGS — TON PHONE ACCESSORIES (100% SAFE MERGED) */
+(function() {
+  var TON_ROW_ID = "main";
+  var TON_RESET_HOUR = 18; // Saa 12:00 jioni
+  var TON_RESET_MINUTE = 0;
+
+  var tonAudit = { val: "", lbl: "" };
+  var tonSyncLock = false;
+  var tonResetLock = false;
+  var tonResetTimer = null;
+
+  function tonSb() {
+    return window.sb || window.supabaseClient || null;
+  }
+
+  function tonNormRole(r) {
+    var s = String(r || "").trim().toLowerCase();
+    return s === "agent" ? "staff" : s;
+  }
+
+  function tonNormId(v) {
+    var s = String(v == null ? "" : v).trim().toLowerCase();
+    if (typeof normEmpId === "function") {
+      try { return String(normEmpId(s) || s).trim().toLowerCase(); } catch (_) {}
+    }
+    return s;
+  }
+
+  function tonMoney(n) {
+    var num = Number(n);
+    if (!isFinite(num)) num = 0;
+    return typeof money === "function" ? money(num) : num.toLocaleString("en-US");
+  }
+
+  function tonIsHarvested(b) {
+    if (!b || typeof b !== "object") return false;
+    return (
+      b.harvested === true ||
+      b.harvested === 1 ||
+      String(b.harvested).toLowerCase() === "true" ||
+      Boolean(b.harvested_at)
+    );
+  }
+
+  function tonMonthKey(b) {
+    if (!b) return "";
+    var raw = b.month_key || b.month || b.created_at || b.date || b.harvested_at || "";
+    var s = String(raw).trim();
+    if (/^\d{4}-\d{2}/.test(s)) return s.slice(0, 7);
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+    }
+    return "";
+  }
+
+  function tonDateKey(b) {
+    if (!b) return "";
+    var raw = b.date_key || b.date || b.created_at || b.harvested_at || "";
+    var s = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      return (
+        d.getFullYear() + "-" +
+        String(d.getMonth() + 1).padStart(2, "0") + "-" +
+        String(d.getDate()).padStart(2, "0")
+      );
+    }
+    return "";
+  }
+
+  function tonRoleOptions(roleSelectId) {
+    var roleEl = document.getElementById(roleSelectId);
+    var r = tonNormRole((roleEl && roleEl.value) || "staff");
+    if (r === "shop") return typeof getShopsOptions === "function" ? getShopsOptions() : [];
+    if (r === "supplier") return typeof getSuppliersOptions === "function" ? getSuppliersOptions() : [];
+    if (r === "admin") return typeof getAdminsOptions === "function" ? getAdminsOptions() : [];
+    return typeof getAgentsOptions === "function" ? getAgentsOptions() : [];
+  }
+
+  function tonBind(inputId, listId, optsFn, onPick) {
+    if (typeof bindChooseDropdown !== "function") return;
+    bindChooseDropdown(
+      inputId,
+      listId,
+      function() {
+        try {
+          return typeof optsFn === "function" ? (optsFn() || []) : [];
+        } catch (err) {
+          console.warn("TON PHONE ACCESSORIES dropdown error:", inputId, err);
+          return [];
+        }
+      },
+      function(val, lbl) {
+        try {
+          if (typeof onPick === "function") onPick(val, lbl);
+        } catch (err) {
+          console.warn("TON PHONE ACCESSORIES callback error:", inputId, err);
+        }
+      }
+    );
+  }
+
+  function tonRefreshMaduka() {
+    if (typeof renderCommissionAndMadukaPages === "function") {
+      renderCommissionAndMadukaPages();
+    }
+  }
+
+  function tonSummarizeBonuses(bonuses, targetId, selectedRole, monthFilter, dateFilter) {
+    var arr = Array.isArray(bonuses) ? bonuses : [];
+    var sRole = tonNormRole(selectedRole);
+    var harv = 0;
+    var pend = 0;
+
+    for (var i = 0; i < arr.length; i++) {
+      var b = arr[i];
+      if (!b || tonNormId(b.recipient_id) !== targetId) continue;
+
+      var bRole = tonNormRole(b.recipient_role || b.role || "");
+      if (sRole && bRole && bRole !== sRole) continue;
+
+      if (dateFilter) {
+        if (tonDateKey(b) !== dateFilter) continue;
+      } else if (monthFilter) {
+        if (tonMonthKey(b) !== monthFilter) continue;
+      }
+
+      var amt = Number(b.bonus_amount);
+      if (!isFinite(amt)) amt = 0;
+      if (tonIsHarvested(b)) harv += amt;
+      else pend += amt;
+    }
+
+    return { harv: harv, pend: pend };
+  }
+
+  function tonParseStateJson(raw) {
+    var obj = raw || {};
+    if (typeof obj === "string") {
+      try { obj = JSON.parse(obj); } catch (_) { obj = {}; }
+    }
+    return (obj && typeof obj === "object") ? obj : {};
+  }
+
+  async function tonFetchCloudState() {
+    var client = tonSb();
+    if (!client || typeof client.from !== "function") {
+      return { ok: false, reason: "Supabase client haipo", stateJson: {}, bonuses: [] };
+    }
+    try {
+      var res = await client
+        .from("pos_live_state")
+        .select("state_json, updated_at")
+        .eq("id", TON_ROW_ID)
+        .maybeSingle();
+
+      if (res.error) {
+        return { ok: false, reason: res.error.message || "Kosa la Supabase", stateJson: {}, bonuses: [] };
+      }
+
+      var payload = tonParseStateJson(res.data && res.data.state_json);
+      return {
+        ok: true,
+        stateJson: payload,
+        bonuses: Array.isArray(payload.directBonuses) ? payload.directBonuses : []
+      };
+    } catch (err) {
+      return { ok: false, reason: err && err.message ? err.message : "Imeshindwa kuvuta", stateJson: {}, bonuses: [] };
+    }
+  }
+
+  function tonBonusKey(b) {
+    if (b && b.id != null && String(b.id).trim() !== "") return "id:" + String(b.id).trim();
+    return [
+      "cmp",
+      tonNormRole(b && (b.recipient_role || b.role)),
+      tonNormId(b && b.recipient_id),
+      Number((b && b.bonus_amount) || 0),
+      String((b && (b.created_at || b.date || b.month_key)) || "").trim()
+    ].join("|");
+  }
+
+  function tonBonusStamp(b) {
+    var raw = (b && (b.updated_at || b.harvested_at || b.created_at || b.date)) || 0;
+    var t = new Date(raw).getTime();
+    return isNaN(t) ? 0 : t;
+  }
+
+  function tonMergeBonuses(cloudList, localList) {
+    var map = new Map();
+    (Array.isArray(cloudList) ? cloudList : []).forEach(function(cb) {
+      if (cb) map.set(tonBonusKey(cb), cb);
+    });
+    (Array.isArray(localList) ? localList : []).forEach(function(lb) {
+      if (!lb) return;
+      var k = tonBonusKey(lb);
+      var prev = map.get(k);
+      if (!prev) {
+        map.set(k, lb);
+      } else if ((tonIsHarvested(lb) && !tonIsHarvested(prev)) || tonBonusStamp(lb) >= tonBonusStamp(prev)) {
+        map.set(k, Object.assign({}, prev, lb));
+      }
+    });
+    return Array.from(map.values());
+  }
+
+  function tonAppendLine(parent, label, value, color) {
+    var row = document.createElement("div");
+    row.style.marginTop = "4px";
+    var sp = document.createElement("span");
+    sp.textContent = label + ": ";
+    var bd = document.createElement("b");
+    if (color) bd.style.color = color;
+    bd.textContent = value;
+    row.appendChild(sp);
+    row.appendChild(bd);
+    parent.appendChild(row);
+  }
+
+  async function tonRenderBonusAudit(val, lbl) {
+    var out = document.getElementById("md_p2_bonus_audit_result_box");
+    if (!out) return;
+
+    var chosenVal = val != null ? val : tonAudit.val;
+    var chosenLbl = lbl != null ? lbl : tonAudit.lbl;
+    if (!chosenVal) return;
+
+    tonAudit.val = chosenVal;
+    tonAudit.lbl = chosenLbl;
+
+    var roleEl = document.getElementById("md_p2_bonus_audit_role_sel");
+    var monthEl = document.getElementById("md_p2_bonus_audit_month_inp");
+    var dateEl = document.getElementById("md_p2_bonus_audit_date_inp");
+
+    var selectedRole = String((roleEl && roleEl.value) || "").trim().toLowerCase();
+    var monthFilter = String((monthEl && monthEl.value) || "").trim();
+    var dateFilter = String((dateEl && dateEl.value) || "").trim();
+    var targetId = tonNormId(chosenVal);
+
+    var localBonuses = (typeof state === "object" && state && Array.isArray(state.directBonuses))
+      ? state.directBonuses
+      : [];
+    var localSum = tonSummarizeBonuses(localBonuses, targetId, selectedRole, monthFilter, dateFilter);
+
+    out.replaceChildren();
+    var head = document.createElement("b");
+    head.textContent = String(chosenLbl || chosenVal);
+    out.appendChild(head);
+
+    var scope = document.createElement("div");
+    scope.style.fontSize = "12px";
+    scope.style.opacity = "0.8";
+    scope.textContent = dateFilter
+      ? ("Kichujio: Tarehe " + dateFilter)
+      : (monthFilter ? ("Kichujio: Mwezi " + monthFilter) : "Kichujio: Zote");
+    out.appendChild(scope);
+
+    tonAppendLine(out, "Zilizovunwa (Local)", "TZS " + tonMoney(localSum.harv), "#15803d");
+    tonAppendLine(out, "Ambazo Bado (Local)", "TZS " + tonMoney(localSum.pend), "#d97706");
+
+    var loading = document.createElement("div");
+    loading.style.marginTop = "6px";
+    loading.style.fontSize = "12px";
+    loading.textContent = "Inalinganisha na Supabase (pos_live_state)...";
+    out.appendChild(loading);
+
+    var cloud = await tonFetchCloudState();
+    loading.remove();
+
+    if (!cloud.ok) {
+      tonAppendLine(out, "Supabase", "Haikulinganishwa (" + cloud.reason + ")", "#b91c1c");
+      return;
+    }
+
+    var cloudSum = tonSummarizeBonuses(cloud.bonuses, targetId, selectedRole, monthFilter, dateFilter);
+    var diffHarv = localSum.harv - cloudSum.harv;
+    var diffPend = localSum.pend - cloudSum.pend;
+    var matched = (diffHarv === 0 && diffPend === 0);
+
+    tonAppendLine(out, "Zilizovunwa (Cloud)", "TZS " + tonMoney(cloudSum.harv), "#15803d");
+    tonAppendLine(out, "Ambazo Bado (Cloud)", "TZS " + tonMoney(cloudSum.pend), "#d97706");
+    tonAppendLine(
+      out,
+      "Sync Status",
+      matched
+        ? "Sawa 100%"
+        : ("Tofauti — Vuna: TZS " + tonMoney(diffHarv) + ", Bado: TZS " + tonMoney(diffPend)),
+      matched ? "#15803d" : "#dc2626"
+    );
+  }
+
+  function tonBroadcastSync(type, extra) {
+    if (typeof BroadcastChannel === "undefined") return;
+    try {
+      var bc = new BroadcastChannel("tonphone_pos_sync");
+      bc.postMessage(Object.assign({ type: type, at: Date.now() }, extra || {}));
+      bc.close();
+    } catch (_) {}
+  }
+
+  function tonEnsureSyncButton() {
+    var box = document.getElementById("md_p2_bonus_audit_result_box");
+    if (!box || !box.parentNode) return;
+    if (document.getElementById("ton_sync_direct_bonuses_btn")) return;
+
+    var wrap = document.createElement("div");
+    wrap.style.cssText = "margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
+
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "ton_sync_direct_bonuses_btn";
+    btn.textContent = "Sawazisha Bonasi (Local -> Supabase)";
+    btn.style.cssText = "background:#15803d;color:#fff;padding:8px 12px;border:none;border-radius:8px;cursor:pointer;";
+
+    var status = document.createElement("span");
+    status.id = "ton_sync_direct_bonuses_status";
+    status.style.fontSize = "12px";
+
+    wrap.appendChild(btn);
+    wrap.appendChild(status);
+    box.parentNode.insertBefore(wrap, box.nextSibling);
+
+    btn.addEventListener("click", async function() {
+      if (tonSyncLock) return;
+      var client = tonSb();
+      var localBonuses = (typeof state === "object" && state && Array.isArray(state.directBonuses))
+        ? state.directBonuses
+        : [];
+      if (!client || typeof client.from !== "function") {
+        status.style.color = "#b91c1c";
+        status.textContent = "Supabase client haipo.";
+        return;
+      }
+      if (!localBonuses.length) {
+        status.style.color = "#d97706";
+        status.textContent = "Hakuna directBonuses kwenye local state.";
+        return;
+      }
+
+      tonSyncLock = true;
+      btn.disabled = true;
+      status.style.color = "#334155";
+      status.textContent = "Inasawazisha...";
+
+      try {
+        var cloud = await tonFetchCloudState();
+        if (!cloud.ok) throw new Error(cloud.reason);
+
+        var merged = tonMergeBonuses(cloud.bonuses, localBonuses);
+        var nextPayload = Object.assign({}, cloud.stateJson, { directBonuses: merged });
+
+        var up = await client
+          .from("pos_live_state")
+          .upsert(
+            { id: TON_ROW_ID, state_json: nextPayload, updated_at: new Date().toISOString() },
+            { onConflict: "id" }
+          );
+        if (up.error) throw new Error(up.error.message);
+
+        if (typeof state === "object" && state) state.directBonuses = merged;
+        tonBroadcastSync("directBonuses_synced", { count: merged.length });
+        if (tonAudit.val) tonRenderBonusAudit();
+
+        status.style.color = "#15803d";
+        status.textContent = "Imesawazishwa (" + merged.length + ").";
+      } catch (err) {
+        status.style.color = "#b91c1c";
+        status.textContent = "Kosa: " + (err && err.message ? err.message : "jaribu tena");
+      } finally {
+        tonSyncLock = false;
+        btn.disabled = false;
+      }
+    });
+  }
+
+  function tonCycleKey(now) {
+    return "ton_bonus_reset_30_18_" + now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+  }
+
+  function tonIsResetWindow(now) {
+    if (now.getDate() !== 30) return false;
+    var h = now.getHours();
+    var min = now.getMinutes();
+    return (h > TON_RESET_HOUR) || (h === TON_RESET_HOUR && min >= TON_RESET_MINUTE);
+  }
+
+  function tonKeepHarvestedList(list) {
+    var arr = Array.isArray(list) ? list : [];
+    var kept = [];
+    var removed = 0;
+    for (var i = 0; i < arr.length; i++) {
+      var b = arr[i];
+      if (!b) continue;
+      if (tonIsHarvested(b)) kept.push(b);
+      else removed++;
+    }
+    return { kept: kept, removed: removed };
+  }
+
+  function tonKeepHarvestedMap(mapObj) {
+    if (!mapObj || typeof mapObj !== "object") return { nextMap: mapObj, removed: 0 };
+    var nextMap = {};
+    var removed = 0;
+    Object.keys(mapObj).forEach(function(k) {
+      var v = mapObj[k];
+      if (v && typeof v === "object" && tonIsHarvested(v)) nextMap[k] = v;
+      else removed++;
+    });
+    return { nextMap: nextMap, removed: removed };
+  }
+
+  async function tonRunSafeBonusReset(opts) {
+    var force = Boolean(opts && opts.force);
+    if (tonResetLock) return { ok: false, reason: "in_progress" };
+
+    var now = new Date();
+    var key = tonCycleKey(now);
+
+    if (!force) {
+      if (!tonIsResetWindow(now)) return { ok: false, reason: "not_window" };
+      try {
+        if (localStorage.getItem(key) === "done") return { ok: false, reason: "already_done" };
+      } catch (_) {}
+    }
+
+    tonResetLock = true;
+    try {
+      var cloud = await tonFetchCloudState();
+      var localObj = (typeof state === "object" && state) ? state : {};
+      var base = Object.assign({}, cloud.ok ? cloud.stateJson : {}, localObj);
+
+      // Backup ya muda mfupi ya rekodi zilizofutwa (bila kugusa zilizovunwa)
+      var removedDirect = (Array.isArray(base.directBonuses) ? base.directBonuses : [])
+        .filter(function(b) { return b && !tonIsHarvested(b); });
+
+      var directRes = tonKeepHarvestedList(base.directBonuses);
+      var pendingRes = tonKeepHarvestedMap(base.pendingBonuses);
+
+      var backups = Array.isArray(base.bonusResetBackups) ? base.bonusResetBackups.slice(-5) : [];
+      backups.push({
+        cycle: key,
+        at: now.toISOString(),
+        removed_count: removedDirect.length,
+        removed_sample: removedDirect.slice(0, 100)
+      });
+
+      var nextState = Object.assign({}, base, {
+        directBonuses: directRes.kept,
+        pendingBonuses: pendingRes.nextMap,
+        bonusResetBackups: backups
+      });
+
+      if (typeof state === "object" && state) {
+        state.directBonuses = directRes.kept;
+        state.pendingBonuses = pendingRes.nextMap;
+        state.bonusResetBackups = backups;
+      }
+
+      var client = tonSb();
+      if (client && typeof client.from === "function") {
+        var up = await client
+          .from("pos_live_state")
+          .upsert(
+            { id: TON_ROW_ID, state_json: nextState, updated_at: now.toISOString() },
+            { onConflict: "id" }
+          );
+        if (up.error) throw new Error(up.error.message);
+      }
+
+      try { localStorage.setItem(key, "done"); } catch (_) {}
+      tonBroadcastSync("bonus_reset_30_1800", { cycle: key });
+      if (tonAudit.val) tonRenderBonusAudit();
+
+      return { ok: true, cycle: key, kept: directRes.kept.length, removed: directRes.removed + pendingRes.removed };
+    } catch (err) {
+      console.warn("TON PHONE ACCESSORIES reset error:", err);
+      return { ok: false, reason: err && err.message ? err.message : "error" };
+    } finally {
+      tonResetLock = false;
+    }
+  }
+
+  /* Bindings zote za kamisheni, maduka, bidhaa na bonasi */
+  tonBind("cm_emp_search", "cm_emp_picker_list", getAgentsOptions, tonRefreshMaduka);
+  tonBind("md_universal_entity_search", "md_universal_entity_picker_list", getAllEntitiesOptions, tonRefreshMaduka);
+  tonBind("md_choose_agent_p1_search", "md_choose_agent_p1_picker", getAgentsOptions, tonRefreshMaduka);
+  tonBind("md_choose_shop_p1_search", "md_choose_shop_p1_picker", getShopsOptions, tonRefreshMaduka);
+  tonBind("md_choose_supplier_p1_search", "md_choose_supplier_p1_picker", getSuppliersOptions, tonRefreshMaduka);
+  tonBind("md_choose_admin_p1_search", "md_choose_admin_p1_picker", getAdminsOptions, tonRefreshMaduka);
+  tonBind("md_choose_admin_search", "md_choose_admin_picker_list", getAdminsOptions, function(val, lbl) {
+    var titleEl = document.getElementById("md_admin_3m_title");
+    if (titleEl) titleEl.textContent = String(lbl || "");
+  });
+  tonBind("md_bonus_recipient_search", "md_bonus_recipient_picker_list", function() {
+    return tonRoleOptions("md_bonus_recipient_role_sel");
+  });
+  tonBind("md_bonus_target_product_search", "md_bonus_target_product_picker_list", getAllProductsOptions);
+  tonBind("md_bonus_target_product2_search", "md_bonus_target_product2_picker_list", getAllProductsOptions);
+  tonBind("md_p2_bonus_audit_name_search", "md_p2_bonus_audit_name_picker", function() {
+    return tonRoleOptions("md_p2_bonus_audit_role_sel");
+  }, function(val, lbl) {
+    tonRenderBonusAudit(val, lbl);
+  });
+
+  ["md_p2_bonus_audit_month_inp", "md_p2_bonus_audit_date_inp", "md_p2_bonus_audit_role_sel"].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) {
+      el.addEventListener("change", function() {
+        if (tonAudit.val) tonRenderBonusAudit();
+      });
+    }
+  });
+
+  tonEnsureSyncButton();
+
+  // Ukaguzi wa tarehe 30 saa 12 jioni kila dakika 1 (bila kugongana na 15s polling)
+  tonRunSafeBonusReset({ force: false });
+  tonResetTimer = setInterval(function() {
+    tonRunSafeBonusReset({ force: false });
+  }, 60000);
+
+  window.tonResetUnclaimedBonusesNow = function() {
+    return tonRunSafeBonusReset({ force: true });
+  };
+})();
+
 
         /* ODA & ADMIN & DUKA & WAKALA CHOOSE BINDINGS */
         bindChooseDropdown("hq_so_soldto_inp", "hq_so_supplier_picker_list", getSuppliersOptions, function(val) {
