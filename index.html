@@ -7755,7 +7755,7 @@
         }
       }
 
-      /* DISPATCHER YA VITUFE VYOTE (data-act & data-pg) */
+            /* DISPATCHER YA VITUFE VYOTE (data-act & data-pg) */
       function scrollTrackToSlide(trackId, idx) {
         var tr = document.getElementById(trackId);
         if (!tr) return;
@@ -7880,65 +7880,130 @@
       document.addEventListener("click", function(ev) {
         var btn = ev.target && ev.target.closest("[data-act], [data-pg]");
         if (!btn) return;
-        var pg = btn.getAttribute("data-pg");
-        if (pg) {
-          switchHqPage(pg);
-          return;
-        }
-        var act = btn.getAttribute("data-act");
-        if (act && typeof ACTION_HANDLERS[act] === "function") {
-          ACTION_HANDLERS[act](btn, ev);
-        }
+        try {
+          var pg = btn.getAttribute("data-pg");
+          if (pg) {
+            if (typeof switchHqPage === "function") switchHqPage(pg);
+            return;
+          }
+          var act = btn.getAttribute("data-act");
+          if (act && typeof ACTION_HANDLERS[act] === "function") {
+            ACTION_HANDLERS[act](btn, ev);
+          }
+        } catch (err) {}
       });
 
       var roleFiltSelect = document.getElementById("md_universal_role_filter_sel");
       if (roleFiltSelect) {
         roleFiltSelect.addEventListener("change", function() {
           mdUniversalRoleFilter = roleFiltSelect.value;
-          renderCommissionAndMadukaPages();
+          try { renderCommissionAndMadukaPages(); } catch (err) {}
         });
       }
 
       var authPassInp = document.getElementById("auth_pass_inp");
       if (authPassInp) {
         authPassInp.addEventListener("keydown", function(ev) {
-          if (ev.key === "Enter") submitPhoneAuthLogin();
+          if (ev.key === "Enter") {
+            try { submitPhoneAuthLogin(); } catch (err) {}
+          }
         });
       }
 
       var teslaInp = document.getElementById("tesla_ai_input");
       if (teslaInp) {
         teslaInp.addEventListener("keydown", function(ev) {
-          if (ev.key === "Enter") runTeslaUnlimitedAI(null);
+          if (ev.key === "Enter") {
+            try { runTeslaUnlimitedAI(null); } catch (err) {}
+          }
         });
       }
 
       /* KUANZISHA MFUMO */
-      var savedLang = readMem(LANG_PREF_KEY) || "sw";
-      applyLanguageAcrossEntireApp(savedLang);
-      initAllChooseBindings();
-      updateAllSwahiliClocks();
-      setInterval(updateAllSwahiliClocks, 1000);
+      var isPullingLiveState = false;
 
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setNoMbOverlayState(true);
+      function setNoMbOverlaySafe(visible) {
+        if (typeof setNoMbOverlayState === "function") {
+          setNoMbOverlayState(Boolean(visible));
+        }
       }
 
-      initSupabaseRealtimeChannel();
-      pullLiveStateFromSupabase(false);
-      setInterval(function() {
-        if (typeof navigator === "undefined" || navigator.onLine !== false) {
-          pullLiveStateFromSupabase(false);
+      function syncLiveStateSafe(forceFull) {
+        if (isPullingLiveState) return;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          setNoMbOverlaySafe(true);
+          return;
         }
+        isPullingLiveState = true;
+        try {
+          var res = pullLiveStateFromSupabase(Boolean(forceFull));
+          if (res && typeof res.finally === "function") {
+            res.finally(function() {
+              isPullingLiveState = false;
+            });
+          } else {
+            isPullingLiveState = false;
+          }
+        } catch (err) {
+          isPullingLiveState = false;
+        }
+      }
+
+      if (typeof window !== "undefined") {
+        window.addEventListener("offline", function() {
+          setNoMbOverlaySafe(true);
+        });
+        window.addEventListener("online", function() {
+          setNoMbOverlaySafe(false);
+          syncLiveStateSafe(false);
+        });
+      }
+
+      try {
+        var savedLang = readMem(LANG_PREF_KEY) || "sw";
+        applyLanguageAcrossEntireApp(savedLang);
+      } catch (err) {}
+
+      try {
+        initAllChooseBindings();
+      } catch (err) {}
+
+      try {
+        updateAllSwahiliClocks();
+        setInterval(function() {
+          try {
+            updateAllSwahiliClocks();
+          } catch (err) {}
+        }, 1000);
+      } catch (err) {}
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setNoMbOverlaySafe(true);
+      } else {
+        setNoMbOverlaySafe(false);
+      }
+
+      try {
+        initSupabaseRealtimeChannel();
+      } catch (err) {}
+
+      syncLiveStateSafe(false);
+      setInterval(function() {
+        syncLiveStateSafe(false);
       }, 15000);
 
-      var existingSession = loadSession();
-      if (existingSession && existingSession.role) {
-        enterAuthenticatedWorkspace();
-      } else {
+      try {
+        var existingSession = loadSession();
+        if (existingSession && existingSession.role) {
+          enterAuthenticatedWorkspace();
+        } else {
+          showPhoneAuthScreen();
+        }
+      } catch (err) {
         showPhoneAuthScreen();
       }
     })();
   </script>
 </body>
 </html>
+
