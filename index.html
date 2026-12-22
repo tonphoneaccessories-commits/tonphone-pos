@@ -5591,60 +5591,133 @@
       }
 
       /* PICKER HELPER KWA KUCHOOSE MAJINA YOTE BILA KUPOTEA */
-function bindChooseDropdown(inputId, pickerId, getItemsFn, onSelectFn) {
-  var inp = document.getElementById(inputId);
-  var box = document.getElementById(pickerId);
-  if (!inp || !box) return;
+      function bindChooseDropdown(inputId, pickerId, getItemsFn, onSelectFn) {
+        var inp = document.getElementById(inputId);
+        var box = document.getElementById(pickerId);
+        if (!inp || !box) return;
 
-  function populate() {
-    var q = String(inp.value || "").trim().toLowerCase();
-    var items = (typeof getItemsFn === "function" ? getItemsFn() : []) || [];
-    var filtered = items.filter(function(it) {
-      if (!q) return true;
-      return String(it.label || "").toLowerCase().indexOf(q) !== -1 ||
-        String(it.sub || "").toLowerCase().indexOf(q) !== -1;
-    });
+        function safeEsc(val) {
+          if (typeof escapeHtml === "function") return escapeHtml(val);
+          return String(val == null ? "" : val)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+        }
 
-    if (!filtered.length) {
-      box.innerHTML = '<div class="inline-name-picker-item" style="color:#64748b;">Hakuna jina lililopatikana</div>';
-    } else {
-      box.innerHTML = filtered.map(function(it, idx) {
-        return '<div class="inline-name-picker-item" data-pick-idx="' + idx + '">' +
-          '<span><b>' + escapeHtml(it.label) + '</b></span>' +
-          '<small style="color:#1e3a8a; font-weight:bold;">' + escapeHtml(it.sub || "") + '</small>' +
-        '</div>';
-      }).join("");
+        function closePicker() {
+          box.classList.remove("open");
+          box.style.display = "none";
+        }
 
-      box.querySelectorAll(".inline-name-picker-item[data-pick-idx]").forEach(function(rowEl) {
-        rowEl.addEventListener("pointerdown", function(ev) {
-          ev.preventDefault();
-          var i = Number(rowEl.getAttribute("data-pick-idx"));
-          var chosen = filtered[i];
-          if (chosen) {
-            inp.value = chosen.valueText != null ? chosen.valueText : chosen.label;
-            box.classList.remove("open");
-            if (typeof onSelectFn === "function") onSelectFn(chosen);
+        function openPicker() {
+          box.style.display = "block";
+          box.classList.add("open");
+        }
+
+        var currentFiltered = [];
+        var blurTimer = null;
+
+        function populate() {
+          if (blurTimer) {
+            clearTimeout(blurTimer);
+            blurTimer = null;
           }
-        });
-      });
-    }
-    box.classList.add("open");
-  }
+          var q = inp.readOnly ? "" : String(inp.value || "").trim().toLowerCase();
+          var rawItems = (typeof getItemsFn === "function" ? getItemsFn() : []) || [];
+          var items = Array.isArray(rawItems) ? rawItems : [];
 
-  inp.onfocus = function() {
-    if (inp.readOnly) {
-      inp.value = "";
-      populate();
-    } else {
-      populate();
-    }
-  };
-  inp.onclick = function() { populate(); };
-  inp.oninput = function() { populate(); };
-  inp.onblur = function() {
-    setTimeout(function() { box.classList.remove("open"); }, 280);
-  };
-}
+          currentFiltered = items.filter(function(it) {
+            if (!it) return false;
+            if (!q) return true;
+            var label = String(it.label != null ? it.label : "").toLowerCase();
+            var sub = String(it.sub != null ? it.sub : "").toLowerCase();
+            return label.indexOf(q) !== -1 || sub.indexOf(q) !== -1;
+          });
+
+          if (!currentFiltered.length) {
+            box.innerHTML = '<div class="inline-name-picker-item" style="color:#64748b;">Hakuna jina lililopatikana</div>';
+            openPicker();
+            return;
+          }
+
+          box.innerHTML = currentFiltered.map(function(it, idx) {
+            var lbl = it.label != null ? it.label : "";
+            var sub = it.sub != null ? it.sub : "";
+            return '<div class="inline-name-picker-item" data-pick-idx="' + idx + '">' +
+              '<span><b>' + safeEsc(lbl) + '</b></span>' +
+              '<small style="color:#1e3a8a; font-weight:bold;">' + safeEsc(sub) + '</small>' +
+            '</div>';
+          }).join("");
+
+          openPicker();
+        }
+
+        function selectIndex(idx) {
+          var chosen = currentFiltered[idx];
+          if (!chosen) return;
+          if (blurTimer) {
+            clearTimeout(blurTimer);
+            blurTimer = null;
+          }
+          var nextVal = chosen.valueText != null ? chosen.valueText : (chosen.label != null ? chosen.label : "");
+          inp.value = nextVal;
+          inp.setAttribute("data-selected-label", chosen.label != null ? String(chosen.label) : "");
+          closePicker();
+          if (typeof onSelectFn === "function") {
+            onSelectFn(chosen);
+          }
+          inp.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        box.onmousedown = function(ev) {
+          ev.preventDefault();
+        };
+        box.ontouchstart = function(ev) {
+          ev.preventDefault();
+        };
+        box.onclick = function(ev) {
+          var rowEl = ev.target && ev.target.closest ? ev.target.closest(".inline-name-picker-item[data-pick-idx]") : null;
+          if (!rowEl) return;
+          var i = Number(rowEl.getAttribute("data-pick-idx"));
+          if (!isNaN(i)) selectIndex(i);
+        };
+
+        inp.onfocus = function() {
+          if (inp.readOnly) {
+            inp.value = "";
+          }
+          populate();
+        };
+        inp.onclick = function() {
+          if (inp.readOnly && inp.value) {
+            inp.value = "";
+          }
+          populate();
+        };
+        inp.oninput = function() {
+          if (!inp.readOnly) populate();
+        };
+        inp.onblur = function() {
+          blurTimer = setTimeout(function() {
+            closePicker();
+          }, 260);
+        };
+
+        if (!document._tfChooseDocCloseBound) {
+          document._tfChooseDocCloseBound = true;
+          document.addEventListener("click", function(ev) {
+            var t = ev.target;
+            if (!t || !t.closest) return;
+            if (t.closest(".choose-combo-wrap") || t.closest(".inline-name-picker-box")) return;
+            document.querySelectorAll(".inline-name-picker-box.open").forEach(function(el) {
+              el.classList.remove("open");
+              el.style.display = "none";
+            });
+          });
+        }
+      }
 
 
       /* 4. HQ SEHEMU YA ODA (SALES ORDER KAMA PICHA + LIVE NA MSAMBAZAJI WA NJE NA ADMIN WAKE) */
