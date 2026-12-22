@@ -3313,11 +3313,99 @@
               </div>
             </div>
 
-            <div class="hq-comm-panel">
-              <div class="hq-comm-line">
-                <span><b>Kamisheni ya bidhaa alizouza (Faida Halisi):</b></span>
-                <b id="cm_gross" style="color:#065f46;">TZS 0</b>
-              </div>
+            <div class="hq-comm-panel" id="hqCommPanelWithFare">
+  <div class="hq-comm-line">
+    <span><b>Kamisheni ya bidhaa alizouza (Faida Halisi):</b></span>
+    <b id="cm_gross" style="color:#065f46;">TZS 0</b>
+  </div>
+  <div class="hq-comm-line">
+    <span><b>Nauli (iliyoandikwa / iliyothibitishwa):</b></span>
+    <b id="cm_fare_deducted" style="color:#b45309;">TZS 0</b>
+  </div>
+  <div class="hq-comm-line">
+    <span><b>Salio baada ya nauli (la kugawanya):</b></span>
+    <b id="cm_net_after_fare" style="color:#0f172a;">TZS 0</b>
+  </div>
+  <div class="hq-comm-line">
+    <span><b>Mmiliki 45% (baada ya nauli):</b></span>
+    <b id="cm_owner_45_val" style="color:#1e3a8a;">TZS 0</b>
+  </div>
+  <div id="cm_fare_status_note" style="margin-top:6px; font-size:11.5px; color:#64748b;">
+    Inasubiri nauli iandikwe/ithibitishwe kabla ya kugawanya kamisheni.
+  </div>
+</div>
+
+<script>
+(function bindCommissionAfterFare() {
+  function fmtTzs(n) {
+    var val = Math.round(Number(n) || 0);
+    return "TZS " + val.toLocaleString("en-US");
+  }
+
+  window.computeCommissionAfterFare = function(grossComm, fareAmount, ownerShareRate, hasFareSubmitted) {
+    var gross = Math.max(0, Number(grossComm) || 0);
+    var fare = Math.max(0, Number(fareAmount) || 0);
+    var rate = typeof ownerShareRate === "number" ? ownerShareRate : 0.45;
+    var fareReady = hasFareSubmitted === undefined ? fare > 0 : Boolean(hasFareSubmitted);
+
+    var appliedFare = Math.min(gross, fare);
+    var distributable = gross - appliedFare;
+    var ownerShare = fareReady ? Math.round(distributable * rate) : 0;
+    var remainderShare = fareReady ? (distributable - ownerShare) : 0;
+
+    return {
+      gross: gross,
+      fare: appliedFare,
+      distributable: distributable,
+      ownerShare: ownerShare,
+      remainderShare: remainderShare,
+      fareReady: fareReady
+    };
+  };
+
+  window.renderCommissionAfterFarePanel = function(grossComm, fareAmount, opts) {
+    var options = opts || {};
+    var res = window.computeCommissionAfterFare(
+      grossComm,
+      fareAmount,
+      options.ownerShareRate !== undefined ? options.ownerShareRate : 0.45,
+      options.hasFareSubmitted
+    );
+
+    var grossEl = document.getElementById("cm_gross");
+    var fareEl = document.getElementById("cm_fare_deducted");
+    var netEl = document.getElementById("cm_net_after_fare");
+    var ownerEl = document.getElementById("cm_owner_45_val");
+    var noteEl = document.getElementById("cm_fare_status_note");
+
+    if (grossEl) grossEl.textContent = fmtTzs(res.gross);
+    if (fareEl) fareEl.textContent = fmtTzs(res.fare);
+    if (netEl) netEl.textContent = fmtTzs(res.distributable);
+
+    if (ownerEl) {
+      ownerEl.textContent = res.fareReady ? fmtTzs(res.ownerShare) : "Inasubiri nauli";
+    }
+
+    if (noteEl) {
+      if (!res.fareReady) {
+        noteEl.style.color = "#b45309";
+        noteEl.textContent = "Inasubiri nauli iandikwe/ithibitishwe kabla ya kugawanya kamisheni.";
+      } else {
+        noteEl.style.color = "#065f46";
+        noteEl.textContent = "Nauli imekatwa (" + fmtTzs(res.fare) + "). Salio la kugawanya: " + fmtTzs(res.distributable) + " • Salio lingine: " + fmtTzs(res.remainderShare);
+      }
+    }
+
+    if (options.splitBtnId) {
+      var btn = document.getElementById(options.splitBtnId);
+      if (btn) btn.disabled = !res.fareReady;
+    }
+
+    return res;
+  };
+})();
+</script>
+
               <div class="hq-comm-line">
                 <span><b>Mmiliki 45%:</b></span>
                 <b id="cm_owner_45_val" style="color:#1e3a8a;">TZS 0</b>
