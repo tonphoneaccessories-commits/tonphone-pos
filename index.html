@@ -2660,6 +2660,237 @@
       <button type="button" class="b-red" data-act="stopScan">Simamisha Scan / Zima Kamera</button>
     </div>
 
+    /* === MFUMO WA NJE WA WATEJA (ALL-IN-ONE) === */
+(function initCustomerPortalBundle() {
+  if (!Array.isArray(state.customerOrders)) state.customerOrders = [];
+  var custCart = [];
+
+  function mergeCustomerOrders(localArr, remoteArr) {
+    var map = {};
+    function put(item) {
+      if (!item) return;
+      var key = String(item.id || (item.customer_phone + "_" + item.created_at));
+      var prev = map[key];
+      var tNew = Date.parse(item.updated_at || item.created_at || 0) || 0;
+      var tOld = prev ? (Date.parse(prev.updated_at || prev.created_at || 0) || 0) : -1;
+      if (!prev || tNew >= tOld) map[key] = item;
+    }
+    (remoteArr || []).forEach(put);
+    (localArr || []).forEach(put);
+    return Object.keys(map).map(function(k) { return map[k]; }).sort(function(a, b) {
+      return (Date.parse(b.created_at || 0) || 0) - (Date.parse(a.created_at || 0) || 0);
+    });
+  }
+
+  /* Fungua / Funga Katalogi */
+  window.openCustomerCatalog = function() {
+    var authScr = document.getElementById("phoneAuthScreen");
+    var entryBar = document.getElementById("customerCatalogEntryBar");
+    var cat = document.getElementById("customerCatalogPortal");
+    if (authScr) authScr.style.display = "none";
+    if (entryBar) entryBar.style.display = "none";
+    if (cat) cat.style.display = "block";
+    if (typeof pullStateFromCloudLive === "function") pullStateFromCloudLive();
+    window.renderCustomerCatalog();
+  };
+
+  window.closeCustomerCatalog = function() {
+    var authScr = document.getElementById("phoneAuthScreen");
+    var entryBar = document.getElementById("customerCatalogEntryBar");
+    var cat = document.getElementById("customerCatalogPortal");
+    if (cat) cat.style.display = "none";
+    if (authScr) authScr.style.display = "block";
+    if (entryBar) entryBar.style.display = "block";
+  };
+
+  /* Kikapu (Cart) */
+  window.toggleCustCartBox = function() {
+    var box = document.getElementById("cust_cart_drawer");
+    if (box) box.style.display = (box.style.display === "block") ? "none" : "block";
+    window.renderCustCart();
+  };
+
+  window.addToCustCart = function(name, price) {
+    var existing = custCart.find(function(i) { return i.name === name; });
+    if (existing) existing.qty += 1;
+    else custCart.push({ name: name, price: Number(price || 0), qty: 1 });
+    window.renderCustCart();
+    if (typeof showEphemeralGuidance === "function") {
+      showEphemeralGuidance("✅ Imeongezwa kwenye kikapu: " + name);
+    }
+  };
+
+  window.removeFromCustCart = function(idx) {
+    custCart.splice(idx, 1);
+    window.renderCustCart();
+  };
+
+  window.renderCustCart = function() {
+    var listEl = document.getElementById("cust_cart_items_list");
+    var totEl = document.getElementById("cust_cart_total");
+    var cntEl = document.getElementById("cust_cart_count");
+    if (cntEl) cntEl.textContent = String(custCart.reduce(function(a, b) { return a + b.qty; }, 0));
+    if (!listEl) return;
+
+    if (!custCart.length) {
+      listEl.innerHTML = "<div style='color:#64748b;'>Kikapu kipo wazi. Chagua bidhaa hapo chini.</div>";
+      if (totEl) totEl.textContent = "TZS 0";
+      return;
+    }
+
+    var grand = 0;
+    listEl.innerHTML = custCart.map(function(it, idx) {
+      var sub = it.qty * it.price;
+      grand += sub;
+      return '<div style="display:flex; justify-content:space-between; align-items:center; padding:5px 0; border-bottom:1px dashed #fed7aa;">' +
+        '<span><b>' + escapeHtml(it.name) + '</b> (' + it.qty + ' pc)</span>' +
+        '<span><b>TZS ' + money(sub) + '</b> ' +
+        '<button type="button" style="width:auto; padding:2px 7px; background:#dc2626; color:#fff; border:none; border-radius:4px;" onclick="window.removeFromCustCart(' + idx + ')">X</button></span>' +
+      '</div>';
+    }).join("");
+    if (totEl) totEl.textContent = "TZS " + money(grand);
+  };
+
+  /* Katalogi ya Bidhaa */
+  window.renderCustomerCatalog = function() {
+    var grid = document.getElementById("cust_products_grid");
+    var q = String((document.getElementById("cust_search_inp") || {}).value || "").trim().toLowerCase();
+    if (!grid) return;
+
+    var grouped = {};
+    (state.prods || []).forEach(function(p) {
+      if (!p || Number(p.qty || 0) <= 0) return;
+      var nm = String(p.name || "").trim();
+      if (!nm) return;
+      if (q && nm.toLowerCase().indexOf(q) === -1) return;
+      if (!grouped[nm]) grouped[nm] = { name: nm, price: Number(p.sell || p.buy || 0), qty: 0 };
+      grouped[nm].qty += Number(p.qty || 0);
+    });
+
+    var list = Object.keys(grouped).map(function(k) { return grouped[k]; });
+    if (!list.length) {
+      grid.innerHTML = "<div style='grid-column:1/-1; text-align:center; padding:20px; color:#64748b;'>Hakuna bidhaa zilizopatikana kwa sasa.</div>";
+      return;
+    }
+
+    grid.innerHTML = list.map(function(it) {
+      return '<div style="background:#ffffff; border:1.5px solid #cbd5e1; border-radius:10px; padding:10px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:0 2px 6px rgba(0,0,0,0.06);">' +
+        '<div style="height:80px; background:#eff6ff; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:28px;">📱</div>' +
+        '<div style="font-weight:900; font-size:12.5px; color:#0f172a; line-height:1.25;">' + escapeHtml(it.name) + '</div>' +
+        '<div style="font-size:11px; color:#475569;">Zilizopo: <b>' + it.qty + ' pc</b></div>' +
+        '<div style="font-weight:900; font-size:13.5px; color:#ea580c;">TZS ' + money(it.price) + '</div>' +
+        '<button type="button" class="b-blue" style="padding:7px; font-size:12px; background:#ea580c;" onclick="window.addToCustCart(\'' + escapeAttr(it.name) + '\', ' + it.price + ')">+ Ongeza Kwenye Oda</button>' +
+      '</div>';
+    }).join("");
+  };
+
+  /* Tuma Oda HQ */
+  window.submitCustomerOrderToHQ = function() {
+    if (!custCart.length) {
+      if (typeof showEphemeralGuidance === "function") showEphemeralGuidance("Chagua angalau bidhaa moja kwanza.");
+      return;
+    }
+    var nameEl = document.getElementById("cust_order_name");
+    var phoneEl = document.getElementById("cust_order_phone");
+    var locEl = document.getElementById("cust_order_location");
+    var cName = String((nameEl && nameEl.value) || "").trim();
+    var cPhone = String((phoneEl && phoneEl.value) || "").trim();
+    var cLoc = String((locEl && locEl.value) || "").trim();
+    if (!cName || !cPhone) {
+      if (typeof showEphemeralGuidance === "function") showEphemeralGuidance("Jaza jina lako na namba ya simu.");
+      return;
+    }
+
+    var total = custCart.reduce(function(a, i) { return a + (i.qty * i.price); }, 0);
+    var nowIso = new Date().toISOString();
+    var newOrder = {
+      id: uid("cord"),
+      customer_name: cName,
+      customer_phone: cPhone,
+      location: cLoc,
+      items: custCart.slice(),
+      total_amount: total,
+      date_str: typeof formatShortSwahiliDate === "function" ? formatShortSwahiliDate() : nowIso.slice(0, 10),
+      status: "pending",
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+
+    state.customerOrders = mergeCustomerOrders(state.customerOrders, [newOrder]);
+    custCart = [];
+    if (nameEl) nameEl.value = "";
+    if (phoneEl) phoneEl.value = "";
+    if (locEl) locEl.value = "";
+    window.renderCustCart();
+    window.renderHqCustomerOrdersPage3();
+    if (typeof save === "function") save();
+    if (typeof pushSharedStateToCloud === "function") pushSharedStateToCloud();
+    if (typeof showEphemeralGuidance === "function") showEphemeralGuidance("✅ Oda yako imetumwa HQ!");
+  };
+
+  /* Ukurasa wa 3 wa ODA (HQ) */
+  window.renderHqCustomerOrdersPage3 = function() {
+    var listEl = document.getElementById("hq_customer_orders_list");
+    var badge = document.getElementById("hq_customer_orders_badge");
+    var orders = state.customerOrders || [];
+    if (badge) badge.textContent = String(orders.length);
+    if (!listEl) return;
+
+    if (!orders.length) {
+      listEl.innerHTML = '<div style="color:#64748b; text-align:center; padding:16px;">Hakuna oda ya mteja iliyotumwa bado.</div>';
+      return;
+    }
+
+    listEl.innerHTML = orders.map(function(o) {
+      var itemsTxt = (o.items || []).map(function(i) {
+        return escapeHtml(i.name) + ' (' + i.qty + ' pc @ TZS ' + money(i.price) + ')';
+      }).join("<br>");
+      return '<div class="pending-bundle-card" style="border-left:4px solid #ea580c;">' +
+        '<div class="box-head"><b>' + escapeHtml(o.customer_name) + '</b><span class="small-date-tag">' + escapeHtml(o.date_str || "") + '</span></div>' +
+        '<div>Simu: <b>' + escapeHtml(o.customer_phone) + '</b> • Eneo: <b>' + escapeHtml(o.location || "-") + '</b></div>' +
+        '<div style="margin-top:5px; font-size:12px;">' + itemsTxt + '</div>' +
+        '<div style="margin-top:6px; font-weight:900; color:#065f46;">Jumla: TZS ' + money(o.total_amount || 0) + '</div>' +
+      '</div>';
+    }).join("");
+  };
+
+  /* Unganisha na mergeStates & renderAll bila kuvunja zilizopo */
+  if (typeof window.mergeStates === "function") {
+    var origMergeStates = window.mergeStates;
+    window.mergeStates = function(localSt, remoteSt) {
+      var merged = origMergeStates(localSt, remoteSt) || localSt || {};
+      merged.customerOrders = mergeCustomerOrders(
+        (localSt && localSt.customerOrders) || state.customerOrders || [],
+        (remoteSt && remoteSt.customerOrders) || []
+      );
+      return merged;
+    };
+  }
+
+  if (typeof window.renderAll === "function") {
+    var origRenderAll = window.renderAll;
+    window.renderAll = function() {
+      var res = origRenderAll.apply(this, arguments);
+      window.renderHqCustomerOrdersPage3();
+      if (document.getElementById("customerCatalogPortal") && document.getElementById("customerCatalogPortal").style.display === "block") {
+        window.renderCustomerCatalog();
+      }
+      return res;
+    };
+  }
+
+  /* Mishale ya Ukurasa wa 3 wa ODA */
+  document.addEventListener("click", function(ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
+    if (!btn) return;
+    var act = btn.getAttribute("data-act");
+    var tr = document.getElementById("oda_two_pages_track");
+    if (!tr) return;
+    if (act === "scrollOdaRightPage3") tr.scrollTo({ left: tr.clientWidth * 2, behavior: "smooth" });
+    if (act === "scrollOdaLeftPage2") tr.scrollTo({ left: tr.clientWidth * 1, behavior: "smooth" });
+  });
+})();
+
     <!-- APP YA HQ:-->
     <div id="pg_hq" class="page on">
       <div id="hq_two_pages_track" class="sm-two-pages-track">
