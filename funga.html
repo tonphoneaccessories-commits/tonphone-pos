@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Funga / Fungua wakala</title>
+<style>
+body{margin:0;background:#06183a;color:#eef2ff;font:16px Arial,sans-serif;padding:16px;max-width:520px;margin:0 auto}
+a{color:#fea005}h1{font-size:20px}h2{font-size:17px;margin-top:26px}
+.c{border:1px solid rgba(254,160,5,.55);border-radius:14px;padding:12px;margin:10px 0}
+select,input,button{width:100%;box-sizing:border-box;padding:12px;margin-top:8px;border-radius:10px;border:0;font-size:16px}
+button{background:#fea005;color:#000;font-weight:900}
+.f{background:#e53935;color:#fff}small{opacity:.75}
+</style>
+</head>
+<body>
+<a href="hq.html">← Rudi HQ</a>
+<h1>Funga / Fungua wakala</h1>
+<div id="hali">Inafungua...</div>
+<div id="list"></div>
+<h2>Bonus na SMS za karibuni</h2>
+<div id="hist"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(async function () {
+  var $ = function (i) { return document.getElementById(i); };
+  function el(tag, text, parent, cls) { var e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; }
+  var sb = supabase.createClient("https://wsmlqijofwmpojdujsyy.supabase.co", "sb_publishable_z4es7uxHUzaI7EHM6112hg_eTCUrRKq");
+  var SABABU = { udanganyifu: "Udanganyifu", wizi: "Tuhuma za wizi", mauzo_uongo: "Mauzo yasiyo ya kweli", mkataba: "Kuvunja mkataba", kutoroka: "Kuondoka bila taarifa" };
+  async function load() {
+    var z = await sb.rpc("owner_wakala_zuio_list");
+    var k = await sb.from("app_kv_store").select("emps:value->emps").eq("key", "hq_state_v1").maybeSingle();
+    if (z.error || k.error || !k.data) { $("hali").textContent = "Ingia HQ kwanza, kisha rudi hapa."; return; }
+    $("hali").textContent = ""; $("list").textContent = ""; $("hist").textContent = "";
+    var blocked = {}; (z.data || []).forEach(function (r) { blocked[r.emp_id] = r; });
+    (k.data.emps || []).forEach(function (e) {
+      var c = el("div", "", $("list"), "c"), b = blocked[e.id];
+      el("b", e.name || "?", c); el("div", e.phone || "", c);
+      if (b) {
+        el("div", "🔒 Amefungiwa: " + b.sababu, c);
+        var why = el("input", "", c); why.placeholder = "Sababu ya kumfungulia";
+        var o = el("button", "Fungua na uruhusu kamisheni", c);
+        o.onclick = function () { act("owner_wakala_fungua", e, why.value.trim(), "Umfungulie " + e.name + "?", o); };
+      } else {
+        var s = el("select", "", c); el("option", "Chagua sababu ya kufunga", s).value = "";
+        Object.keys(SABABU).forEach(function (v) { el("option", SABABU[v], s).value = v; });
+        var f = el("button", "Funga (atatumiwa SMS)", c, "f");
+        f.onclick = function () { act("owner_wakala_funga", e, s.value, "Umfunge " + e.name + " na umtumie SMS?", f); };
+      }
+    });
+    var h = await sb.rpc("owner_sms_history");
+    (h.data || []).forEach(function (r) {
+      var c = el("div", "", $("hist"), "c");
+      el("div", r.message, c);
+      el("small", new Date(r.at).toLocaleString("sw-TZ") + " · " + r.status + (r.detail ? " · " + r.detail : ""), c);
+    });
+  }
+  async function act(fn, e, reason, question, btn) {
+    if (!reason) { alert("Weka sababu kwanza."); return; }
+    if (!confirm(question)) return;
+    btn.disabled = true;
+    var r = await sb.rpc(fn, { p_emp: e.id, p_sababu: reason });
+    if (r.error || (r.data && r.data.error)) { alert((r.data && r.data.error) || "Imeshindikana. Ingia HQ tena."); btn.disabled = false; return; }
+    load();
+  }
+  load();
+})();
+</script>
+</body>
+</html>
