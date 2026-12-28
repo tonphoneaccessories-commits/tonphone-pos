@@ -1,0 +1,1144 @@
+/* TON PHONE SKANA: kuingiza stock (HQ) na kuuza (duka / wakala). Inatumia TON_BRIDGE ya index.html. */
+(function () {
+  var B = window.TON_BRIDGE; if (!B || window.TON_SKANA) return;
+  var $ = function (i) { return document.getElementById(i); };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
+  function low(s) { return String(s || "").trim().toLowerCase(); }
+  function list(a) { return (a || []).filter(Boolean); }
+
+  /* ---------- kanuni za usalama ---------- */
+  function imeiSahihi(c) {
+    if (!/^\d{15}$/.test(c)) return false;
+    for (var s = 0, i = 0; i < 15; i++) { var d = +c[i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; }
+    return s % 10 === 0;
+  }
+  function sehemu(e) { return String(e).split("/"); }
+  function zilizouzwa() {
+    var m = {};
+    list(B.state().sales).forEach(function (s) { if (s.imei1) m[s.imei1] = 1; if (s.imei2) m[s.imei2] = 1; });
+    return m;
+  }
+  function zilizopo(p) {   /* IMEI za bidhaa hii ambazo bado hazijauzwa */
+    var u = zilizouzwa();
+    return list(p.scanned_imeis).filter(function (e) { return !sehemu(e).some(function (x) { return u[x]; }); });
+  }
+  function imeiImesajiliwa(c) {
+    return list(B.state().prods).some(function (p) { return list(p.scanned_imeis).some(function (e) { return sehemu(e).indexOf(c) !== -1; }); }) || !!zilizouzwa()[c] || !!mbovuImei[c];
+  }
+  function ainaKwaTac(c) {
+    var t = c.slice(0, 8), jina = {};
+    list(B.state().prods).forEach(function (p) { if (list(p.scanned_imeis).some(function (e) { return e.slice(0, 8) === t; })) jina[p.name] = 1; });
+    var k = Object.keys(jina); return k.length === 1 ? k[0] : "";   /* aina mbili (mfano 64GB/128GB): uliza */
+  }
+  function bidhaaKwaCode(code, prods) {
+    return prods.filter(function (p) { return !B.isPhone(p) && (p.sku === code || list(p.barcodes).indexOf(code) !== -1); })[0];
+  }
+  function zangu(who) {
+    return list(B.state().prods).filter(function (p) {
+      return who === "staff" ? low(p.assigned_emp_id) === low(B.agentId())
+        : String(p.branch_id) === String(B.shopId()) && !p.assigned_emp_id && !p.assigned_supplier_id;
+    });
+  }
+
+  /* ---------- sauti ---------- */
+  var ac;
+  function fungua() {   /* simu huruhusu sauti pale tu mtu anapogusa: iwashwe kwenye mguso */
+    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (e) {}
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (e.target && e.target.closest && e.target.closest('#sk,[data-sk],[data-act*="Scan"],.uza-cam')) fungua();
+  }, true);
+  function lia(ok) {
+    try {
+      fungua();
+      var o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = ok ? 1400 : 220; g.gain.value = 0.6; o.connect(g); g.connect(ac.destination);
+      o.start(); o.stop(ac.currentTime + (ok ? 0.18 : 0.45));
+    } catch (e) {}
+    try { navigator.vibrate(ok ? 60 : [120, 60, 120]); } catch (e) {}
+  }
+
+  /* ---------- kamera ---------- */
+  var cam = null, camOn = false, seen = {}, pending = "", gen = 0;
+  var kikundi = null, zoomT = 0, mwisho = 0;
+  function zimaKamera() {
+    clearInterval(zoomT); gen++; var c = cam; cam = null; camOn = false;
+    if (c) try { c.stop().then(function () { c.clear(); }, function () {}); } catch (e) {}
+  }
+  function washaKamera(onCode, simu) {
+    zimaKamera(); var my = gen;
+    var yoteMoja = simu && !!window.BarcodeDetector;   /* Android: inaona barcode zote za boksi kwa pamoja */
+    if (!window.Html5Qrcode) { ujumbe("Kamera haijapakia (angalia mtandao). Andika namba au tumia scanner.", false); return; }
+    var F = window.Html5QrcodeSupportedFormats;
+    var c = new window.Html5Qrcode("sk_cam", { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+      formatsToSupport: F && [F.QR_CODE, F.CODE_128, F.CODE_39, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.ITF, F.DATA_MATRIX] });
+    cam = c;
+    c.start({ facingMode: "environment" }, {
+      fps: 15,
+      qrbox: function (w, h) { return { width: Math.floor(w * 0.9), height: Math.floor(Math.min(h * 0.4, 130)) }; },  /* fremu nyembamba: inasoma barcode moja */
+      videoConstraints: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: "continuous" }] }
+    }, function (text) {
+      if (my !== gen || yoteMoja) return;
+      var code = String(text).trim(), now = Date.now(), last = seen[code] || 0;
+      if (simu && !imeiSahihi(code)) return;    /* S/N, EAN n.k. zinapuuzwa kimya */
+      mwisho = now;
+      seen[code] = now;
+      if (now - last < 1500) return;             /* bado iko mbele ya kamera: usihesabu tena */
+      if (!imeiSahihi(code) && pending !== code) { pending = code; seen[code] = 0; return; }  /* barcode nyingine: isomeke mara mbili */
+      pending = ""; onCode(code);
+    }, function () {}).then(function () {
+      if (my !== gen) { c.stop().then(function () { c.clear(); }, function () {}); return; }
+      camOn = true;
+      var cap = {}; try { cap = c.getRunningTrackCapabilities(); } catch (e) {}
+      if (yoteMoja) somaBoksi(my, onCode);
+      if (cap.torch) $("sk_torch").hidden = false;
+      if (cap.zoom) {
+        var z = $("sk_zoom"); z.hidden = false; z.min = cap.zoom.min; z.max = Math.min(cap.zoom.max, 6); z.step = cap.zoom.step || 0.1; z.value = cap.zoom.min;
+        var kuza = function (v) { z.value = v; c.applyVideoConstraints({ advanced: [{ zoom: Number(v) }] }).catch(function () {}); };
+        var mkono = false, hatua = [2, 3, 1], k = 0, base = Math.max(1, cap.zoom.min);
+        z.oninput = function () { mkono = true; kuza(z.value); };
+        kuza(Math.min(base * 1.5, z.max)); mwisho = Date.now();
+        /* haijasoma kwa sekunde 3? inakuza yenyewe (simu ndogo, barcode zilizofifia) */
+        zoomT = setInterval(function () {
+          if (mkono || Date.now() - mwisho < 3000) return;
+          mwisho = Date.now(); kuza(Math.min(base * hatua[k++ % 3], z.max));
+        }, 500);
+      }
+    }).catch(function () { ujumbe("Kamera imekataa. Ruhusu kamera, au andika namba hapa chini.", false); });
+  }
+
+  /* Boksi moja: IMEI ya juu ni 1, ya chini ni 2. Barcode nyingine zote zinapuuzwa. */
+  function somaBoksi(my, onCode) {
+    var det = new window.BarcodeDetector(), found = {}, start = 0;
+    (function tena() {
+      if (my !== gen) return;
+      var v = document.querySelector("#sk_cam video");
+      (v && v.readyState > 1 ? det.detect(v) : Promise.resolve([])).then(function (r) {
+        if (my !== gen) return;
+        var now = Date.now();
+        r.forEach(function (x) {
+          var c = String(x.rawValue).trim(), box = x.boundingBox, y = box.y + box.height / 2;
+          if (!imeiSahihi(c) || y < v.videoHeight * 0.2 || y > v.videoHeight * 0.8) return;   /* boksi la jirani halihesabiwi */
+          if (!start) start = now;
+          found[c] = y; mwisho = now;
+        });
+        if (start && (Object.keys(found).length > 1 || now - start > 700)) {
+          var codes = Object.keys(found).sort(function (a, b) { return found[a] - found[b]; }).slice(0, 2);
+          var mpya = codes.some(function (c) { return now - (seen[c] || 0) > 1500; });
+          codes.forEach(function (c) { seen[c] = now; });
+          found = {}; start = 0;
+          if (mpya) kikundi ? kikundi(codes) : onCode(codes[0]);
+        }
+      }, function () {}).then(function () { setTimeout(tena, 120); });
+    })();
+  }
+
+  /* ---------- skrini ---------- */
+  var css = document.createElement("style");
+  css.textContent = "#sk{position:fixed;inset:0;z-index:2147483000;background:#06122e;color:#fff;overflow:auto;padding:10px;font-family:Arial,sans-serif}" +
+    "#sk *{box-sizing:border-box}#sk .top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}#sk b{color:#fea005}" +
+    "#sk button{width:auto;margin:0;border:1.5px solid #fea005;background:#000;color:#fea005;border-radius:10px;padding:10px 12px;font-weight:900;font-size:14px}" +
+    "#sk button.on{background:#fea005;color:#000}#sk .r{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}" +
+    "#sk input,#sk select{width:100%;margin:0;background:#fff!important;color:#000!important;border-radius:10px;border:0;padding:12px;font-size:16px}" +
+    "#sk_cam{background:#000;border-radius:14px;overflow:hidden;min-height:60px}#sk_msg{padding:10px;border-radius:10px;font-weight:900;margin:6px 0;display:none}" +
+    "#sk .it{background:#0d2250;border-radius:12px;padding:10px;margin:6px 0}#sk .it small{opacity:.8}#sk .big{width:100%;background:#15803d;border-color:#15803d;color:#fff;font-size:17px;padding:14px}";
+  document.head.appendChild(css);
+  function ujumbe(t, ok) { var m = $("sk_msg"); if (!m) return; m.style.display = "block"; m.style.background = ok ? "#15803d" : "#b91c1c"; m.textContent = t; }
+  function funga() { kikundi = null; zimaKamera(); var s = $("sk"); if (s) s.remove(); }
+  function skrini(title, extra, onCode, simu) {
+    funga(); seen = {}; pending = "";
+    var s = document.createElement("div"); s.id = "sk";
+    s.innerHTML = '<div class="top"><b>' + esc(title) + '</b><button type="button" id="sk_x">✕ Funga</button></div>' + extra +
+      '<div id="sk_cam"></div><div class="r"><button type="button" id="sk_torch" hidden>🔦 Tochi</button><input id="sk_zoom" type="range" hidden style="flex:1;padding:0"></div>' +
+      '<div id="sk_msg"></div><div class="r" style="flex-wrap:nowrap"><input id="sk_in" type="text" autocomplete="off" placeholder="Andika namba / scanner ya Bluetooth"><button type="button" id="sk_go">OK</button></div><div id="sk_list"></div>';
+    document.body.appendChild(s);
+    var torch = false;
+    $("sk_x").onclick = funga;
+    $("sk_torch").onclick = function () { torch = !torch; this.className = torch ? "on" : ""; if (cam) cam.applyVideoConstraints({ advanced: [{ torch: torch }] }).catch(function () {}); };
+    function tuma() { var v = $("sk_in").value.trim(); if (v) { $("sk_in").value = ""; onCode(v); } }
+    $("sk_go").onclick = tuma;
+    $("sk_in").onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); tuma(); } };
+    washaKamera(onCode, simu);
+  }
+
+  /* =================== KUINGIZA STOCK (HQ) =================== */
+  function gawaRasimu(k) {   /* rasimu ya zamani iliyochanganya: kila aina inaenda kwake */
+    try {
+      var o = JSON.parse(localStorage.getItem(k)); if (!o) return;
+      [true, false].forEach(function (ph) {
+        var mine = list(o.items).filter(function (i) { return !!i.phone === ph; }), nk = k + (ph ? "_s" : "_a");
+        if (mine.length && !localStorage.getItem(nk)) localStorage.setItem(nk, JSON.stringify(Object.assign({}, o, { items: mine })));
+      });
+      localStorage.removeItem(k);
+    } catch (e) {}
+  }
+  function jinaAina(k) { return k === true ? " · Simu" : k === false ? " · Accessory" : ""; }
+  function ainaYa(items, phone) { var a = list(items).map(phone); return !a.length || a.some(function (v) { return v !== a[0]; }) ? undefined : a[0]; }
+  function ingiza(wapi, simu) {
+    var staff = wapi === "st", ghala = wapi === "hq", owner = ghala ? B.hq : staff ? B.stAgent() : B.smShop();
+    if (!owner) { B.notice("Chagua wakala kwanza."); return; }
+    var x = ghala ? { id: owner, name: "Ghala Kuu (HQ)" } : list(B.state()[staff ? "emps" : "branches"]).filter(function (e) { return e.id === owner; })[0];
+    var ZAMANI = "ton_skana_" + wapi + "_" + owner, KEY = ZAMANI + (simu ? "_s" : "_a"), d;
+    gawaRasimu(ZAMANI);
+    if (simu && !(B.token && B.token())) pakiaMbovu();
+    try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+    d = d || { items: [] };   /* rasimu: haipotei simu ikizima */
+    var lock = "", pair = false, nusu = "", pokea = wapi !== "st";   /* kupokea mzigo (GRN): ghala kuu au duka */
+    function hifadhiRasimu() { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {} }
+    function majina(isPhone) {
+      var m = {}; if (isPhone) list(B.state().phoneModels).forEach(function (p) { m[p.name] = 1; });
+      list(B.state().prods).forEach(function (p) { if (B.isPhone(p) === isPhone) m[p.name] = 1; });
+      return Object.keys(m).sort();
+    }
+    function bei(name, isPhone) {
+      var p = list(B.state().prods).filter(function (p) { return B.isPhone(p) === isPhone && low(p.name) === low(name) && Number(p.sell_price) > 0; })[0];
+      return p ? { buy: p.buy_price || "", sell: p.sell_price } : { buy: "", sell: "" };
+    }
+    function kundi(name, isPhone, code) {
+      var it = d.items.filter(function (i) { return i.phone === isPhone && low(i.name) === low(name); })[0];
+      if (!it) { var b = bei(name, isPhone); if (d.bei && d.bei[low(name)]) b.buy = d.bei[low(name)]; it = { name: name, phone: isPhone, imeis: [], codes: [], qty: 0, buy: b.buy, sell: b.sell }; d.items.unshift(it); }
+      if (!isPhone && code && it.codes.indexOf(code) === -1) it.codes.push(code);
+      return it;
+    }
+    function ulizaJina(code, isPhone, done) {
+      zimaKamera();
+      var m = $("sk_list");
+      m.innerHTML = '<div class="it"><b>Bidhaa mpya</b><br><small>' + esc(code) + '</small><input id="sk_name" list="sk_names" placeholder="Jina la bidhaa (mfano Tecno 101 64GB)"><datalist id="sk_names">' +
+        majina(isPhone).map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + '</datalist><div class="r"><button type="button" id="sk_ok">Sawa</button><button type="button" id="sk_no">Acha</button></div></div>';
+      $("sk_name").focus(); lia(false);
+      function rudi(n) { asking = false; chora(); washaKamera(soma, simu); if (n) done(n); }
+      asking = true;
+      $("sk_ok").onclick = function () { var n = $("sk_name").value.trim(); if (n) rudi(n); };
+      $("sk_no").onclick = function () { rudi(""); };
+    }
+    var asking = false;
+    function ongezaSimu(entry, name) { kundi(name, true).imeis.unshift(entry); hifadhiRasimu(); chora(); lia(true); ujumbe("✅ " + name, true); }
+    function soma(code) {
+      if (asking) return;
+      if (simu) {
+        if (!imeiSahihi(code)) { lia(false); ujumbe("Si IMEI (tarakimu 15 sahihi): " + code, false); return; }
+        if (code === nusu || imeiImesajiliwa(code) || d.items.some(function (i) { return i.imeis.some(function (e) { return sehemu(e).indexOf(code) !== -1; }); })) { lia(false); ujumbe("IMEI hii tayari ipo: " + code, false); return; }
+        if (pair && !nusu) { nusu = code; lia(true); ujumbe("IMEI 1 sawa. Sasa skani IMEI 2 ya boksi hilohilo.", true); return; }
+        var entry = nusu ? nusu + "/" + code : code; nusu = "";
+        var name = lock || ainaKwaTac(sehemu(entry)[0]);
+        if (!name) { var t = sehemu(entry)[0].slice(0, 8), jr = d.items.filter(function (i) { return i.imeis.some(function (e) { return e.slice(0, 8) === t; }); }); if (jr.length === 1) name = jr[0].name; }
+        if (name) ongezaSimu(entry, name); else ulizaJina(entry, true, function (n) { ongezaSimu(entry, n); });
+      } else {
+        if (imeiSahihi(code)) { lia(false); ujumbe("Hiyo ni IMEI ya simu. Funga, kisha fungua skana ya simu.", false); return; }
+        var known = d.items.filter(function (i) { return !i.phone && i.codes.indexOf(code) !== -1; })[0] || bidhaaKwaCode(code, list(B.state().prods));
+        var add = function (n) { var it = kundi(n, false, code); it.qty++; hifadhiRasimu(); chora(); lia(true); ujumbe("✅ " + n + ": " + it.qty, true); };
+        if (lock || known) add(lock || known.name); else ulizaJina(code, false, add);
+      }
+    }
+    function chora() {
+      var jumla = 0;
+      $("sk_list").innerHTML = d.items.map(function (it, i) {
+        var n = it.phone ? it.imeis.length : it.qty; jumla += n;
+        return '<div class="it"><div class="top"><span><b>' + esc(it.name) + '</b></span>' + (it.phone ? '<span><b>' + n + ' pc</b></span>' : '') + '</div>' +
+          (it.phone ? '<small>' + it.imeis.slice(0, 3).map(esc).join("<br>") + '</small>' : '<small>Idadi</small><input type="number" inputmode="numeric" min="0" data-f="qty" data-i="' + i + '" value="' + n + '">') +
+          '<div class="r" style="flex-wrap:nowrap"><input type="number" inputmode="numeric" data-f="buy" data-i="' + i + '" value="' + esc(it.buy) + '" placeholder="Bei ya kununua"><input type="number" inputmode="numeric" data-f="sell" data-i="' + i + '" value="' + esc(it.sell) + '" placeholder="Bei ya kuuza"></div>' +
+          '<div class="r">' + (it.phone ? '<button type="button" data-undo="' + i + '">↶ Futa ya mwisho</button>' : '') + '<button type="button" data-del="' + i + '">🗑 Ondoa</button></div></div>';
+      }).join("") + (d.items.length ? '<button type="button" class="big" id="sk_save">✅ Thibitisha (' + jumla + ' pc)</button>' : "");
+      var s = $("sk_save"); if (s) s.onclick = thibitisha;
+    }
+    var armed = 0;
+    function thibitisha() {
+      if (nusu) { ujumbe("Kuna IMEI 1 inasubiri IMEI 2.", false); return; }
+      var jumla = d.items.reduce(function (a, i) { return a + (i.phone ? i.imeis.length : Number(i.qty) || 0); }, 0);
+      if (!jumla) return;
+      if (pokea) {
+        if (String(d.sup || "").trim().length < 2) { ujumbe("Andika jina la msambazaji (juu).", false); $("sk_sup").focus(); return; }
+        if (!String(d.inv || "").trim()) { ujumbe("Andika namba ya ankara / risiti ya msambazaji.", false); $("sk_inv").focus(); return; }
+        var bila = d.items.filter(function (i) { return (i.phone ? i.imeis.length : Number(i.qty) || 0) > 0 && !(Number(i.buy) > 0 && Number(i.sell) > 0); })[0];
+        if (bila) { ujumbe("Weka bei ya kununua na ya kuuza: " + bila.name, false); return; }
+        var rudia = hati().filter(function (g) { return low(g.supplier) === low(d.sup) && low(g.invoice) === low(d.inv); })[0];
+        if (rudia && d.ruhusa !== low(d.sup) + "|" + low(d.inv)) { d.ruhusa = low(d.sup) + "|" + low(d.inv); ujumbe("Ankara hii tayari imepokelewa (" + rudia.no + "). Kama ni mzigo mwingine, gusa tena Thibitisha.", false); return; }
+      }
+      if (Date.now() - armed > 5000) { armed = Date.now(); this.textContent = "Gusa tena kuweka " + jumla + " pc kwa " + (x ? x.name : "HQ"); return; }
+      var st = B.state(), now = new Date().toISOString();
+      d.items.forEach(function (it) {
+        var n = it.phone ? it.imeis.length : Number(it.qty) || 0; if (n < 1) return;
+        if (it.phone) B.registerModel(it.name);
+        var p = list(st.prods).filter(function (p) {
+          return B.isPhone(p) === it.phone && low(p.name) === low(it.name) && (staff ? low(p.assigned_emp_id) === low(owner) : String(p.branch_id) === String(owner) && !p.assigned_emp_id && !p.assigned_supplier_id);
+        })[0];
+        if (!p) {
+          p = { id: B.uid("prd"), branch_id: staff ? ((x && x.branch_id) || B.hq) : owner, category: it.phone ? "Simu" : "Accessories", name: it.name, sku: it.codes[0] || "", stock_qty: 0, buy_price: 0, sell_price: 0, created_at: now };
+          if (staff) p.assigned_emp_id = owner;
+          st.prods.push(p);
+        }
+        p.stock_qty = Number(p.stock_qty || 0) + n;
+        if (Number(it.buy) > 0) p.buy_price = Number(it.buy);
+        if (Number(it.sell) > 0) p.sell_price = Number(it.sell);
+        if (it.phone) p.scanned_imeis = list(p.scanned_imeis).concat(it.imeis);
+        else if (it.codes.length) { p.barcodes = list(p.barcodes).concat(it.codes.filter(function (c) { return list(p.barcodes).indexOf(c) === -1; })); if (!p.sku) p.sku = it.codes[0]; }
+        p.updated_at = now;
+      });
+      var grn = null;
+      if (pokea) {
+        var siku = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10).replace(/-/g, "");
+        var items = d.items.map(function (it) {
+          return { name: it.name, phone: !!it.phone, qty: it.phone ? it.imeis.length : Number(it.qty) || 0, buy: Number(it.buy) || 0, sell: Number(it.sell) || 0, imeis: it.imeis.slice(), codes: it.codes.slice() };
+        }).filter(function (i) { return i.qty > 0; });
+        grn = { id: B.uid("grn"), no: "GRN-" + siku + "-" + ("00" + (hati().filter(function (g) { return String(g.no).indexOf(siku) > 0; }).length + 1)).slice(-3),
+          shop_id: owner, shop_name: x ? x.name : "HQ", supplier: String(d.sup).trim(), invoice: String(d.inv).trim(), items: items, total_qty: jumla,
+          total_cost: items.reduce(function (a, i) { return a + i.qty * i.buy; }, 0), received_by: (B.who && B.who()) || "HQ", created_at: now };
+        st.stockReceipts = hati().concat([grn]);
+      }
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      B.save(); funga(); B.refresh(); if (grn) onyeshaHati(grn); B.notice("✅ Stock ya " + jumla + " pc imewekwa kwa " + (x ? x.name : "HQ") + ".");
+    }
+    var wasambazaji = {}; list(B.state().suppliers).forEach(function (w) { wasambazaji[w.name] = 1; }); hati().forEach(function (g) { wasambazaji[g.supplier] = 1; });
+    skrini((pokea ? "📥 Pokea " : "") + (simu ? "📱 Simu" : "🎧 Accessory") + " → " + (x ? x.name : "HQ"),
+      (pokea ? '<div class="r" style="flex-wrap:nowrap"><input id="sk_sup" list="sk_sups" placeholder="Msambazaji" value="' + esc(d.sup || "") + '"><input id="sk_inv" placeholder="Namba ya ankara" value="' + esc(d.inv || "") + '"></div><datalist id="sk_sups">' +
+        Object.keys(wasambazaji).map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + '</datalist>' : "") +
+      '<select id="sk_lock"><option value="">Aina: itambuliwe yenyewe</option>' + majina(simu).map(function (n) { return '<option>' + esc(n) + '</option>'; }).join("") + '</select>' +
+      (simu ? (window.BarcodeDetector ? '<small>Weka IMEI zote mbili ndani ya kamera: zinahesabiwa simu moja.</small>' :
+        '<div class="r"><button type="button" id="sk_pair">Skani IMEI zote 2: HAPANA</button></div><small>Kama ni HAPANA, skani IMEI 1 tu ya kila boksi.</small>') : ""), soma, simu);
+    $("sk_lock").onchange = function () { lock = this.value; };
+    if (pokea) ["sup", "inv"].forEach(function (f) { $("sk_" + f).oninput = function () { d[f] = this.value; hifadhiRasimu(); }; });
+    if ($("sk_pair")) $("sk_pair").onclick = function () { pair = !pair; nusu = ""; this.textContent = "Skani IMEI zote 2: " + (pair ? "NDIYO" : "HAPANA"); this.className = pair ? "on" : ""; };
+    if (simu) kikundi = function (codes) {
+      if (asking) return;
+      var wapya = [], yake = null;
+      codes.forEach(function (c) {
+        var found = false;
+        d.items.forEach(function (it) { it.imeis.forEach(function (e, j) { if (sehemu(e).indexOf(c) !== -1) { yake = { it: it, j: j }; found = true; } }); });
+        if (!found && !imeiImesajiliwa(c)) wapya.push(c);
+      });
+      if (!wapya.length) { lia(false); ujumbe("Simu hii tayari ipo.", false); return; }
+      if (yake) {   /* IMEI 2 imeonekana baadaye: iunge kwenye simu ileile, usiongeze idadi */
+        if (sehemu(yake.it.imeis[yake.j]).length < 2) { yake.it.imeis[yake.j] += "/" + wapya[0]; hifadhiRasimu(); chora(); ujumbe("IMEI 2 imeunganishwa.", true); }
+        return;
+      }
+      var entry = wapya.join("/"), name = lock || ainaKwaTac(wapya[0]);
+      if (!name) { var t = wapya[0].slice(0, 8), jr = d.items.filter(function (i) { return i.imeis.some(function (e) { return e.slice(0, 8) === t; }); }); if (jr.length === 1) name = jr[0].name; }
+      if (name) ongezaSimu(entry, name); else ulizaJina(entry, true, function (n) { ongezaSimu(entry, n); });
+    };
+    $("sk_list").oninput = function (e) { var t = e.target; if (!t.dataset.f) return; d.items[t.dataset.i][t.dataset.f] = t.value; hifadhiRasimu(); };
+    $("sk_list").onclick = function (e) {
+      var t = e.target, ds = t.dataset || {};
+      if (ds.undo != null) { d.items[ds.undo].imeis.shift(); if (!d.items[ds.undo].imeis.length) d.items.splice(ds.undo, 1); }
+      else if (ds.del != null) d.items.splice(ds.del, 1); else return;
+      hifadhiRasimu(); chora();
+    };
+    chora();
+  }
+
+  /* =================== HATI ZA KUPOKEA MZIGO (GRN) =================== */
+  function hati() { return list(B.state().stockReceipts); }
+  function tzs(n) { return "TSh " + Number(n || 0).toLocaleString("en-US"); }
+  function lini(t) { return new Date(t).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); }
+  function dirisha(title, html) {
+    funga();
+    var s = document.createElement("div"); s.id = "sk";
+    s.innerHTML = '<div class="top"><b>' + esc(title) + '</b><button type="button" id="sk_x">✕ Funga</button></div>' + html;
+    document.body.appendChild(s); $("sk_x").onclick = funga; return s;
+  }
+  function onyeshaHati(g) {
+    var s = dirisha("🧾 Hati ya Kupokea Mzigo", '<div id="sk_doc"><h3>TON PHONE ACCESSORIES</h3><div><b>' + esc(g.no) + '</b> · ' + esc(lini(g.created_at)) + '</div>' +
+      '<div>Duka: <b>' + esc(g.shop_name) + '</b></div><div>Msambazaji: <b>' + esc(g.supplier) + '</b></div><div>Ankara: <b>' + esc(g.invoice) + '</b></div><div>Aliyepokea: <b>' + esc(g.received_by) + '</b></div><hr>' +
+      list(g.items).map(function (i) { return '<div class="ln"><b>' + esc(i.name) + '</b> × ' + i.qty + ' @ ' + tzs(i.buy) + ' = <b>' + tzs(i.qty * i.buy) + '</b>' + (i.phone ? '<br><small>' + i.imeis.map(esc).join("<br>") + '</small>' : "") + '</div>'; }).join("") +
+      '<hr><div>Jumla: <b>' + g.total_qty + ' pc</b></div><div>Gharama: <b>' + tzs(g.total_cost) + '</b></div><p>Saini ya aliyeleta: ______________</p><p>Saini ya aliyepokea: ______________</p></div>' +
+      '<div class="r"><button type="button" id="sk_print">🖨️ Chapisha</button><button type="button" id="sk_hist">📚 Historia</button></div>');
+    $("sk_print").onclick = function () { window.print(); };
+    $("sk_hist").onclick = function () { historia(ainaYa(g.items, function (i) { return !!i.phone; })); };
+    s.scrollTop = 0;
+  }
+  function historia(k) {
+    var all = hati().slice().reverse().filter(function (g) { return k === undefined || list(g.items).some(function (i) { return !!i.phone === k; }); });
+    dirisha("📚 Mizigo Iliyopokelewa" + jinaAina(k), '<input id="sk_find" placeholder="🔎 Tafuta: GRN, msambazaji, ankara au IMEI"><div id="sk_h"></div>');
+    function chora() {
+      var q = low($("sk_find").value), rows = all.filter(function (g) { return !q || low(JSON.stringify([g.no, g.supplier, g.invoice, g.shop_name, g.items])).indexOf(q) !== -1; }).slice(0, 50);
+      $("sk_h").innerHTML = rows.map(function (g) { return '<div class="it" data-g="' + esc(g.id) + '"><b>' + esc(g.no) + '</b> · ' + g.total_qty + ' pc<br><small>' + esc(g.supplier) + ' · ankara ' + esc(g.invoice) + ' · ' + esc(g.shop_name) + '<br>' + esc(lini(g.created_at)) + ' · ' + tzs(g.total_cost) + '</small></div>'; }).join("") || '<div class="it">Hakuna mzigo uliopokelewa bado.</div>';
+    }
+    $("sk_find").oninput = chora;
+    $("sk_h").onclick = function (e) { var t = e.target.closest("[data-g]"); if (t) onyeshaHati(all.filter(function (g) { return g.id === t.dataset.g; })[0]); };
+    chora();
+  }
+  css.textContent += "#sk_doc{background:#fff;color:#000;border-radius:12px;padding:14px;font-size:13px;line-height:1.6;max-width:420px;margin:0 auto}#sk_doc h3{margin:0;text-align:center}#sk_doc b{color:#000!important}#sk_doc .ln{border-bottom:1px dashed #999;padding:5px 0}" +
+    "@media print{body>*:not(#sk){display:none!important}body{background:#fff!important}#sk{position:static!important;overflow:visible!important;background:#fff!important;padding:0!important}#sk .top,#sk .r{display:none!important}#sk_doc{max-width:none;padding:0}}";
+
+  /* =================== KABIDHI MZIGO: GHALA KUU -> WAKALA / DUKA / MSAMBAZAJI =================== */
+  var AINA = { wakala: ["Wakala wa mauzo", "emps"], duka: ["Muuza duka", "branches"], msambazaji: ["Msambazaji", "suppliers"] };
+  var HALI = { inasubiri: "⏳ Inasubiri kuthibitishwa", imepokelewa: "✅ Imepokelewa", ina_tofauti: "⚠️ Ina tofauti" };
+  function ghalani() { return list(B.state().prods).filter(function (p) { return p.branch_id === B.hq && !p.assigned_emp_id && !p.assigned_supplier_id && Number(p.stock_qty) > 0; }); }
+  function kabidhi(kund) {
+    var aina = "wakala", nani = "", chag = {};   /* chag[prod_id] = {imeis:[], qty:0} */
+    skrini("📤 Kabidhi" + (kund === undefined ? " Mzigo" : jinaAina(kund)), '<div class="r" style="flex-wrap:nowrap"><select id="sk_aina">' + Object.keys(AINA).map(function (k) { return '<option value="' + k + '">' + AINA[k][0] + "</option>"; }).join("") + '</select><select id="sk_nani"></select></div>', soma, true);
+    function watu() {
+      var w = list(B.state()[AINA[aina][1]]).filter(function (e) { return e.id !== B.hq && !e.is_hq; });
+      $("sk_nani").innerHTML = '<option value="">Chagua jina</option>' + w.map(function (e) { return '<option value="' + esc(e.id) + '">' + esc(e.name) + "</option>"; }).join("");
+    }
+    function idadi(p) { var c = chag[p.id]; return c ? c.imeis.length + (Number(c.qty) || 0) : 0; }
+    function chukua(p) { return chag[p.id] || (chag[p.id] = { imeis: [], qty: 0 }); }
+    function soma(code) {
+      var p = kund === false ? null : ghalani().filter(function (p) { return list(p.scanned_imeis).some(function (e) { return sehemu(e).indexOf(code) !== -1; }); })[0];
+      if (p) {
+        var c = chukua(p);
+        if (c.imeis.indexOf(code) !== -1) { lia(false); ujumbe("Tayari umeiweka: " + code, false); return; }
+        c.imeis.push(code); lia(true); ujumbe("✅ " + p.name + ": " + idadi(p), true); return chora();
+      }
+      var a = kund === true ? null : bidhaaKwaCode(code, ghalani().filter(function (p) { return !B.isPhone(p); }));
+      if (a) { var k = chukua(a); if (k.qty >= Number(a.stock_qty)) { lia(false); ujumbe("Hakuna zaidi ghalani: " + a.name, false); return; } k.qty++; lia(true); ujumbe("✅ " + a.name + ": " + k.qty, true); return chora(); }
+      lia(false); ujumbe("Haipo ghala kuu: " + code, false);
+    }
+    var armed = 0;
+    function chora() {
+      var rows = ghalani().filter(function (p) { return kund === undefined || B.isPhone(p) === kund; }), jumla = rows.reduce(function (t, p) { return t + idadi(p); }, 0);
+      $("sk_list").innerHTML = (rows.length ? rows.map(function (p) {
+        var imei = list(p.scanned_imeis).length, c = chag[p.id];
+        return '<div class="it"><div class="top"><span><b>' + esc(p.name) + '</b></span><span>ghalani ' + p.stock_qty + "</span></div>" +
+          (imei ? "<small>" + (c && c.imeis.length ? c.imeis.map(esc).join("<br>") : "Skani IMEI za anazochukua") + "</small><div><b>" + idadi(p) + " pc</b></div>"
+            : '<small>Idadi anayochukua</small><input type="number" inputmode="numeric" min="0" max="' + p.stock_qty + '" data-p="' + esc(p.id) + '" value="' + (c && c.qty || "") + '">') +
+          (idadi(p) ? '<div class="r"><button type="button" data-x="' + esc(p.id) + '">🗑 Ondoa</button></div>' : "") + "</div>";
+      }).join("") + '<button type="button" class="big" id="sk_save">📤 Kabidhi (' + jumla + " pc)</button>"
+        : '<div class="it">Ghala Kuu halina stoku ya aina hii. Pokea mzigo kwanza.</div>');
+      var b = $("sk_save"); if (b) b.onclick = tuma;
+    }
+    function tuma() {
+      var btn = this, items = ghalani().filter(idadi).map(function (p) { var c = chag[p.id]; return c.imeis.length ? { prod_id: p.id, imeis: c.imeis } : { prod_id: p.id, qty: Number(c.qty) }; });
+      if (!nani) { ujumbe("Chagua unayemkabidhi.", false); return; }
+      if (!items.length) { ujumbe("Hujachagua mzigo.", false); return; }
+      var jina = $("sk_nani").options[$("sk_nani").selectedIndex].text;
+      if (Date.now() - armed > 5000) { armed = Date.now(); btn.textContent = "Gusa tena kumkabidhi " + jina; return; }
+      btn.disabled = true; btn.textContent = "Inakabidhi...";
+      B.rpc("owner_kabidhi", { p_type: aina, p_to: nani, p_items: items }).then(function (r) {
+        if (r.error || !r.data) { btn.disabled = false; btn.textContent = "📤 Jaribu tena"; armed = 0; lia(false); ujumbe((r.error && r.error.message) || "Imeshindikana. Angalia mtandao.", false); return; }
+        B.save(); hatiKabidhi(r.data); setTimeout(B.refresh, 2500);
+      }, function () { btn.disabled = false; btn.textContent = "📤 Jaribu tena"; ujumbe("Hakuna mtandao. Angalia Makabidhiano kabla ya kurudia.", false); });
+    }
+    $("sk_aina").onchange = function () { aina = this.value; nani = ""; watu(); };
+    $("sk_nani").onchange = function () { nani = this.value; };
+    $("sk_list").onchange = function (e) { var t = e.target; if (!t.dataset.p) return; var p = ghalani().filter(function (p) { return p.id === t.dataset.p; })[0]; var v = Math.max(0, Math.min(Math.floor(Number(t.value) || 0), Number(p.stock_qty))); chukua(p).qty = v; chora(); };
+    $("sk_list").onclick = function (e) { var t = e.target; if (t.dataset && t.dataset.x) { delete chag[t.dataset.x]; chora(); } };
+    watu(); chora();
+  }
+  function mistari(m) { return list(m.items).map(function (i) { return '<div class="ln"><b>' + esc(i.name) + "</b> × " + i.qty + (list(i.imeis).length ? "<br><small>" + i.imeis.map(esc).join("<br>") + "</small>" : "") + "</div>"; }).join(""); }
+  function hatiKabidhi(m) {
+    dirisha("🧾 Hati ya Makabidhiano", '<div id="sk_doc"><h3>TON PHONE ACCESSORIES</h3><div><b>' + esc(m.no) + "</b> · " + esc(lini(m.created_at)) + "</div><div>Kutoka: <b>Ghala Kuu (HQ)</b></div><div>Kwenda: <b>" + esc(m.to_name) + "</b> (" + esc(AINA[m.to_type][0]) + ")</div><div>Hali: <b>" + HALI[m.status] + "</b></div>" +
+      (m.maelezo ? "<div>Maelezo: <b>" + esc(m.maelezo) + "</b></div>" : "") + "<hr>" + mistari(m) + "<hr><div>Jumla: <b>" + m.total_qty + ' pc</b></div><p>Saini ya aliyekabidhi: ______________</p><p>Saini ya aliyepokea: ______________</p></div><div class="r"><button type="button" id="sk_print">🖨️ Chapisha</button><button type="button" id="sk_hist">📋 Makabidhiano</button></div>' + (m.status === "ina_tofauti" ? '<button type="button" class="big" id="sk_rjs">↩️ Rudisha ghalani kutoka kwake</button>' : ""));
+    if ($("sk_rjs")) $("sk_rjs").onclick = function () { rudisha(ainaYa(m.items, function (i) { return list(i.imeis).length > 0; }) !== false, m.to_type, m.to_id); };
+    $("sk_print").onclick = function () { window.print(); };
+    $("sk_hist").onclick = function () { makabidhiano(ainaYa(m.items, function (i) { return list(i.imeis).length > 0; })); };
+  }
+  function makabidhiano(k) {
+    dirisha("📋 Makabidhiano" + jinaAina(k), '<div id="sk_h"><div class="it">Inafungua...</div></div>');
+    B.rpc("owner_makabidhiano", {}).then(function (r) {
+      if (!$("sk_h")) return;
+      var all = list(r.data).filter(function (m) { return k === undefined || list(m.items).some(function (i) { return (list(i.imeis).length > 0) === k; }); });
+      $("sk_h").innerHTML = r.error ? '<div class="it">Imeshindikana kufungua. Angalia mtandao.</div>' : all.map(function (m, i) { return '<div class="it" data-g="' + i + '"><b>' + esc(m.no) + "</b> · " + m.total_qty + " pc<br><small>" + esc(m.to_name) + " · " + esc(AINA[m.to_type][0]) + "<br>" + esc(lini(m.created_at)) + "</small><br>" + HALI[m.status] + "</div>"; }).join("") || '<div class="it">Bado hakuna makabidhiano.</div>';
+      $("sk_h").onclick = function (e) { var t = e.target.closest("[data-g]"); if (t) hatiKabidhi(all[t.dataset.g]); };
+    });
+  }
+  /* =================== RUDISHA GHALANI, HESABU YA STOKU, HISTORIA YA IMEI, MADAI =================== */
+  var WENYE = { ghala: ["Ghala Kuu", null], wakala: AINA.wakala, duka: AINA.duka, msambazaji: AINA.msambazaji };
+  function yake(p, type, id) {
+    if (type === "wakala") return p.assigned_emp_id === id;
+    if (type === "msambazaji") return p.assigned_supplier_id === id;
+    return p.branch_id === id && !p.assigned_emp_id && !p.assigned_supplier_id;
+  }
+  function chaguaMtu(ghala) {
+    return '<div class="r" style="flex-wrap:nowrap"><select id="sk_aina">' + Object.keys(WENYE).filter(function (k) { return ghala || k !== "ghala"; }).map(function (k) { return '<option value="' + k + '">' + WENYE[k][0] + "</option>"; }).join("") + '</select><select id="sk_nani"></select></div>';
+  }
+  function watuWa(type) {
+    if (type === "ghala") { $("sk_nani").innerHTML = '<option value="' + esc(B.hq) + '">Ghala Kuu (HQ)</option>'; return; }
+    $("sk_nani").innerHTML = '<option value="">Chagua jina</option>' + list(B.state()[WENYE[type][1]]).filter(function (e) { return e.id !== B.hq && !e.is_hq; }).map(function (e) { return '<option value="' + esc(e.id) + '">' + esc(e.name) + "</option>"; }).join("");
+  }
+  function hatiRahisi(title, ndani, rudi) {
+    dirisha(title, '<div id="sk_doc"><h3>TON PHONE ACCESSORIES</h3>' + ndani + '</div><div class="r"><button type="button" id="sk_print">🖨️ Chapisha</button><button type="button" id="sk_rudi">⬅ Historia</button></div>');
+    $("sk_print").onclick = function () { window.print(); };
+    $("sk_rudi").onclick = rudi;
+  }
+  function historiaSeva(title, rpc, args, chuja, mstari, fungua) {
+    dirisha(title, '<div id="sk_h"><div class="it">Inafungua...</div></div>');
+    B.rpc(rpc, args).then(function (r) {
+      if (!$("sk_h")) return;
+      var all = list(r.data).filter(chuja);
+      $("sk_h").innerHTML = r.error ? '<div class="it">Imeshindikana kufungua. Angalia mtandao.</div>' : all.map(function (m, i) { return '<div class="it" data-g="' + i + '">' + mstari(m) + "</div>"; }).join("") || '<div class="it">Bado hakuna.</div>';
+      $("sk_h").onclick = function (e) { var t = e.target.closest("[data-g]"); if (t) fungua(all[t.dataset.g]); };
+    });
+  }
+  function hatiRejesho(m, k) {
+    hatiRahisi("🧾 Hati ya Marejesho", "<div><b>" + esc(m.no) + "</b> · " + esc(lini(m.created_at)) + "</div><div>Kutoka: <b>" + esc(m.from_name) + "</b></div><div>Kwenda: <b>Ghala Kuu (HQ)</b></div><div>Sababu: <b>" + esc(m.sababu) + "</b></div><hr>" + mistari(m) + "<hr><div>Jumla: <b>" + m.total_qty + " pc</b></div><p>Saini ya aliyerudisha: ______________</p><p>Saini ya aliyepokea: ______________</p>", function () { marejesho(k); });
+  }
+  function marejesho(k) {
+    historiaSeva("↩️ Marejesho" + jinaAina(k), "owner_marejesho", {}, function (m) { return list(m.items).some(function (i) { return !!i.phone === k; }); },
+      function (m) { return "<b>" + esc(m.no) + "</b> · " + m.total_qty + " pc<br><small>" + esc(m.from_name) + " · " + esc(m.sababu) + "<br>" + esc(lini(m.created_at)) + "</small>"; }, function (m) { hatiRejesho(m, k); });
+  }
+  /* chagua bidhaa za mhusika kwa kuskani au kuandika idadi */
+  function rudisha(k, aina0, nani0, mbovu0) {
+    var mbovu = !!mbovu0, aina = aina0 || "duka", nani = nani0 || "", chag = {}, armed = 0;
+    skrini((mbovu ? "🛠️ Tenga Mbovu" : "↩️ Rudisha Ghalani") + jinaAina(k), chaguaMtu(true) + '<select id="sk_hali"><option value="">✅ Nzima: inarudi Ghala Kuu</option><option value="1">🛠️ Mbovu: inatengwa, haikabidhiwi</option></select><input id="sk_sababu" placeholder="Sababu / tatizo"><button type="button" class="b-light" id="sk_hist">📋 Marejesho yaliyofanyika</button>', soma, k);
+    function zake() { return nani ? list(B.state().prods).filter(function (p) { return yake(p, aina, nani) && B.isPhone(p) === k && Number(p.stock_qty) > 0; }) : []; }
+    function chukua(p) { return chag[p.id] || (chag[p.id] = { imeis: [], qty: 0 }); }
+    function idadi(p) { var c = chag[p.id]; return c ? c.imeis.length + (Number(c.qty) || 0) : 0; }
+    function soma(code) {
+      if (!nani) { lia(false); ujumbe("Chagua jina kwanza.", false); return; }
+      if (k) {
+        var p = zake().filter(function (p) { return zilizopo(p).some(function (e) { return sehemu(e).indexOf(code) !== -1; }); })[0];
+        if (!p) { lia(false); ujumbe("Haipo kwake (au imeshauzwa): " + code, false); return; }
+        var c = chukua(p), full = zilizopo(p).filter(function (e) { return sehemu(e).indexOf(code) !== -1; })[0];
+        if (c.imeis.some(function (x) { return sehemu(full).indexOf(x) !== -1; })) { lia(false); ujumbe("Tayari umeiweka.", false); return; }
+        c.imeis.push(code);
+      } else {
+        var a = bidhaaKwaCode(code, zake());
+        if (!a) { lia(false); ujumbe("Haipo kwake: " + code, false); return; }
+        if (chukua(a).qty >= Number(a.stock_qty)) { lia(false); ujumbe("Hana zaidi ya hizo.", false); return; }
+        chag[a.id].qty++;
+      }
+      lia(true); ujumbe("✅ Imeongezwa", true); chora();
+    }
+    function chora() {
+      var rows = zake(), jumla = rows.reduce(function (t, p) { return t + idadi(p); }, 0);
+      $("sk_list").innerHTML = !nani ? '<div class="it">Chagua anayerudisha.</div>' : !rows.length ? '<div class="it">Hana stoku ya aina hii.</div>' : rows.map(function (p) {
+        var c = chag[p.id];
+        return '<div class="it"><div class="top"><span><b>' + esc(p.name) + "</b></span><span>anayo " + p.stock_qty + "</span></div>" +
+          (k && list(p.scanned_imeis).length ? "<small>" + (c && c.imeis.length ? c.imeis.map(esc).join("<br>") : "Skani IMEI zinazorudi") + "</small><div><b>" + idadi(p) + " pc</b></div>"
+            : '<input type="number" inputmode="numeric" min="0" data-p="' + esc(p.id) + '" placeholder="Idadi inayorudi" value="' + (c && c.qty || "") + '">') +
+          (idadi(p) ? '<div class="r"><button type="button" data-x="' + esc(p.id) + '">🗑 Ondoa</button></div>' : "") + "</div>";
+      }).join("") + '<button type="button" class="big" id="sk_save">↩️ Rudisha (' + jumla + " pc)</button>";
+      var b = $("sk_save"); if (b) b.onclick = tuma;
+    }
+    function tuma() {
+      var btn = this, sababu = $("sk_sababu").value.trim();
+      var items = zake().filter(idadi).map(function (p) { var c = chag[p.id]; return c.imeis.length ? { prod_id: p.id, imeis: c.imeis } : { prod_id: p.id, qty: Number(c.qty) }; });
+      if (!items.length) { ujumbe("Hujachagua mzigo.", false); return; }
+      if (sababu.length < 3) { ujumbe("Andika sababu.", false); $("sk_sababu").focus(); return; }
+      if (!mbovu && aina === "ghala") { ujumbe("Mzigo huu tayari uko Ghala Kuu. Chagua “Mbovu” au mtu mwingine.", false); return; }
+      if (Date.now() - armed > 5000) { armed = Date.now(); btn.textContent = mbovu ? "Gusa tena kutenga kama mbovu" : "Gusa tena kurudisha ghalani"; return; }
+      btn.disabled = true; btn.textContent = "Inarudisha...";
+      B.rpc(mbovu ? "owner_mbovu_tenga" : "owner_rudisha", { p_type: aina, p_from: nani, p_items: items, p_sababu: sababu }).then(function (r) {
+        if (r.error || !r.data) { btn.disabled = false; btn.textContent = "Jaribu tena"; armed = 0; lia(false); ujumbe((r.error && r.error.message) || "Imeshindikana.", false); return; }
+        B.save(); if (mbovu) mbovuOrodha(k); else hatiRejesho(r.data, k); setTimeout(B.refresh, 2500);
+      }, function () { btn.disabled = false; btn.textContent = "Jaribu tena"; ujumbe("Hakuna mtandao. Angalia Marejesho kabla ya kurudia.", false); });
+    }
+    $("sk_hist").onclick = function () { marejesho(k); };
+    if (aina === "ghala") nani = B.hq;
+    $("sk_aina").value = aina; watuWa(aina); $("sk_nani").value = nani; $("sk_hali").value = mbovu ? "1" : "";
+    $("sk_hali").onchange = function () { mbovu = !!this.value; armed = 0; chora(); };
+    $("sk_aina").onchange = function () { aina = this.value; chag = {}; watuWa(aina); nani = $("sk_nani").value; chora(); };
+    $("sk_nani").onchange = function () { nani = this.value; chag = {}; chora(); };
+    $("sk_list").onchange = function (e) { var t = e.target; if (!t.dataset.p) return; var p = zake().filter(function (p) { return p.id === t.dataset.p; })[0]; chukua(p).qty = Math.max(0, Math.min(Math.floor(Number(t.value) || 0), Number(p.stock_qty))); chora(); };
+    $("sk_list").onclick = function (e) { var t = e.target; if (t.dataset && t.dataset.x) { delete chag[t.dataset.x]; chora(); } };
+    chora();
+  }
+  var MBOVU = { mbovu: "🛠️ Mbovu", imetengenezwa: "✅ Imetengenezwa, iko ghalani", kwa_supplier: "📮 Imerudishwa kwa supplier", amebadilisha: "✅ Supplier amebadilisha", haitengenezeki: "❌ Haitengenezeki" };
+  var mbovuImei = {};   /* IMEI zilizotengwa: zisipokelewe tena kama mpya */
+  function pakiaMbovu(done) {
+    return B.rpc("owner_mbovu", {}).then(function (r) {
+      if (!r || r.error) { if (done) done(null); return; }
+      mbovuImei = {};
+      list(r.data).forEach(function (m) { if (m.imei && m.status !== "imetengenezwa") sehemu(m.imei).forEach(function (c) { mbovuImei[c] = 1; }); });
+      if (done) done(list(r.data));
+    }, function () { if (done) done(null); });
+  }
+  function mbovuOrodha(k) {
+    dirisha("🛠️ Mbovu" + jinaAina(k), '<button type="button" class="big" id="mb_mpya">➕ Tenga mbovu</button><div id="sk_h"><div class="it">Inafungua...</div></div>');
+    $("mb_mpya").onclick = function () { rudisha(k, "ghala", B.hq, true); };
+    pakiaMbovu(function (all) {
+      if (!$("sk_h")) return;
+      if (!all) { $("sk_h").innerHTML = '<div class="it">Imeshindikana kufungua. Angalia mtandao.</div>'; return; }
+      var rows = all.filter(function (m) { return m.phone === k; });
+      $("sk_h").innerHTML = rows.map(function (m, i) { return '<div class="it" data-g="' + i + '"><b>' + esc(m.name) + "</b> × " + m.qty + (m.imei ? "<br><small>" + esc(m.imei) + "</small>" : "") + "<br><small>" + esc(m.no) + " · kutoka " + esc(m.from_name) + "<br>" + esc(m.sababu) + "</small><br>" + MBOVU[m.status] + "</div>"; }).join("") || '<div class="it">Hakuna mbovu.</div>';
+      $("sk_h").onclick = function (e) { var t = e.target.closest("[data-g]"); if (t) mbovuMoja(rows[t.dataset.g], k); };
+    });
+  }
+  function mbovuMoja(m, k) {
+    var wazi = m.status === "mbovu" || m.status === "kwa_supplier";
+    dirisha("🛠️ " + m.no, '<div class="it"><b>' + esc(m.name) + "</b> × " + m.qty + (m.imei ? "<br><small>" + esc(m.imei) + "</small>" : "") + "<br><small>Kutoka " + esc(m.from_name) + " · " + esc(lini(m.created_at)) + "<br>Tatizo: " + esc(m.sababu) + "</small><br>" + MBOVU[m.status] +
+      list(m.historia).map(function (h) { return "<br><small>" + esc(lini(h.wakati)) + " · " + MBOVU[h.status] + " · " + esc(h.maelezo) + "</small>"; }).join("") + "</div>" +
+      (wazi ? '<div class="it"><select id="mb_st">' + ["imetengenezwa", "kwa_supplier", "amebadilisha", "haitengenezeki"].filter(function (x) { return x !== m.status; }).map(function (x) { return '<option value="' + x + '">' + MBOVU[x] + "</option>"; }).join("") + '</select><input id="mb_m" placeholder="Maelezo"><button type="button" class="big" id="mb_ok">Hifadhi</button></div>' : "") +
+      '<div id="sk_msg"></div><button type="button" class="b-light" id="mb_dai">📮 Fungua dai kwa supplier</button><div class="r"><button type="button" id="mb_back">⬅ Mbovu</button></div>');
+    $("mb_back").onclick = function () { mbovuOrodha(k); };
+    $("mb_dai").onclick = function () { daiJipya({ jina: m.name, idadi: m.qty }); $("dai_aina").value = "mbovu"; $("dai_maelezo").value = (m.imei ? m.imei + " · " : "") + m.sababu; };
+    var armed = 0;
+    if ($("mb_ok")) $("mb_ok").onclick = function () {
+      var btn = this;
+      if (Date.now() - armed > 5000) { armed = Date.now(); btn.textContent = "Gusa tena kuthibitisha"; return; }
+      B.rpc("owner_mbovu_tatua", { p_id: m.id, p_status: $("mb_st").value, p_maelezo: $("mb_m").value.trim() }).then(function (r) {
+        if (r.error) { armed = 0; btn.textContent = "Hifadhi"; ujumbe(r.error.message, false); return; }
+        B.save(); mbovuOrodha(k); setTimeout(B.refresh, 2500);
+      }, function () { ujumbe("Hakuna mtandao.", false); });
+    };
+  }
+  function hatiHesabu(h, k) {
+    var m = h.matokeo;
+    hatiRahisi("🧾 Matokeo ya Hesabu", "<div><b>" + esc(h.no) + "</b> · " + esc(lini(h.created_at)) + "</div><div>Mhusika: <b>" + esc(h.holder_name) + "</b></div><div>Zinazokosekana: <b>" + h.pungufu + "</b></div><div>Zilizozidi: <b>" + h.ziada + "</b></div><hr>" +
+      list(m.bidhaa).map(function (i) { var t = i.imepatikana - i.inatakiwa; return '<div class="ln"><b>' + esc(i.name) + "</b><br>Mfumo " + i.inatakiwa + " · zilizopo " + i.imepatikana + (t < 0 ? " · <b>pungufu " + (-t) + "</b>" : t > 0 ? " · ziada " + t : " ✅") + (list(i.zinazokosekana).length ? "<br><small>" + i.zinazokosekana.map(esc).join("<br>") + "</small>" : "") + "</div>"; }).join("") +
+      (list(m.ziada_imei).length ? "<p>IMEI zisizo kwake kwenye mfumo:<br><small>" + m.ziada_imei.map(esc).join("<br>") + "</small></p>" : "") + "<p>Saini ya aliyehesabu: ______________</p><p>Saini ya mhusika: ______________</p>", function () { hesabuHistoria(k); });
+  }
+  function hesabuHistoria(k) {
+    historiaSeva("🔢 Hesabu zilizopita" + jinaAina(k), "owner_hesabu_orodha", { p_aina: k ? "simu" : "acc" }, function () { return true; },
+      function (h) { return "<b>" + esc(h.holder_name) + "</b><br><small>" + esc(h.no) + " · " + esc(lini(h.created_at)) + "</small><br>" + (h.pungufu || h.ziada ? "⚠️ pungufu " + h.pungufu + " · ziada " + h.ziada : "✅ Iko sawa"); }, function (h) { hatiHesabu(h, k); });
+  }
+  function hesabu(k) {   /* hesabu "bila kuona": haionyeshi mfumo unasema ngapi hadi umalize */
+    var aina = "ghala", nani = B.hq, d = { imeis: [], qty: {} }, armed = 0;
+    skrini("🔢 Hesabu Stoku" + jinaAina(k), chaguaMtu(true) + '<button type="button" class="b-light" id="sk_hist">📋 Hesabu zilizopita</button>', soma, k);
+    function key() { return "ton_hesabu_" + (k ? "s" : "a") + "_" + aina + "_" + nani; }
+    function pakia() { d = { imeis: [], qty: {} }; try { d = JSON.parse(localStorage.getItem(key())) || d; } catch (e) {} }
+    function hifadhi() { try { localStorage.setItem(key(), JSON.stringify(d)); } catch (e) {} }
+    function zake() { return nani ? list(B.state().prods).filter(function (p) { return yake(p, aina, nani) && B.isPhone(p) === k; }) : []; }
+    function soma(code) {
+      if (!nani) { lia(false); ujumbe("Chagua jina kwanza.", false); return; }
+      if (k) {
+        if (!imeiSahihi(code)) { lia(false); ujumbe("Si IMEI sahihi: " + code, false); return; }
+        var mbili = zake().reduce(function (a, p) { return a || list(p.scanned_imeis).filter(function (e) { return sehemu(e).indexOf(code) !== -1; })[0]; }, null);
+        if (d.imeis.some(function (c) { return c === code || (mbili && sehemu(mbili).indexOf(c) !== -1); })) { lia(false); ujumbe("Umeshaihesabu.", false); return; }
+        d.imeis.unshift(code);
+      } else {
+        var a = bidhaaKwaCode(code, zake());
+        if (!a) { lia(false); ujumbe("Barcode hii haipo kwake: " + code, false); return; }
+        d.qty[a.id] = (Number(d.qty[a.id]) || 0) + 1;
+      }
+      hifadhi(); lia(true); ujumbe("✅ Imehesabiwa", true); chora();
+    }
+    function chora() {
+      var jumla = k ? d.imeis.length : Object.keys(d.qty).reduce(function (a, i) { return a + (Number(d.qty[i]) || 0); }, 0);
+      $("sk_list").innerHTML = !nani ? '<div class="it">Chagua unayemhesabia.</div>' :
+        (k ? '<div class="it">Ulizoskani: <b>' + jumla + "</b><br><small>" + d.imeis.slice(0, 5).map(esc).join("<br>") + "</small>" + (jumla ? '<div class="r"><button type="button" data-undo="1">↶ Futa ya mwisho</button></div>' : "") + "</div>"
+          : zake().map(function (p) { return '<div class="it"><b>' + esc(p.name) + '</b><input type="number" inputmode="numeric" min="0" data-p="' + esc(p.id) + '" placeholder="Ulizohesabu" value="' + esc(d.qty[p.id] == null ? "" : d.qty[p.id]) + '"></div>'; }).join("") || '<div class="it">Hana accessory kwenye mfumo.</div>') +
+        '<button type="button" class="big" id="sk_save">✅ Maliza hesabu</button>';
+      var b = $("sk_save"); if (b) b.onclick = tuma;
+    }
+    function tuma() {
+      var btn = this;
+      if (Date.now() - armed > 5000) { armed = Date.now(); btn.textContent = "Gusa tena: umemaliza kuhesabu?"; return; }
+      btn.disabled = true;
+      B.rpc("owner_hesabu", { p_type: aina, p_id: nani, p_aina: k ? "simu" : "acc", p_imeis: d.imeis, p_qty: d.qty }).then(function (r) {
+        if (r.error || !r.data) { btn.disabled = false; armed = 0; btn.textContent = "Jaribu tena"; lia(false); ujumbe((r.error && r.error.message) || "Imeshindikana.", false); return; }
+        try { localStorage.removeItem(key()); } catch (e) {}
+        hatiHesabu(r.data, k);
+      }, function () { btn.disabled = false; ujumbe("Hakuna mtandao. Hesabu yako imebaki kwenye simu.", false); });
+    }
+    $("sk_hist").onclick = function () { hesabuHistoria(k); };
+    watuWa(aina); pakia();
+    $("sk_aina").onchange = function () { aina = this.value; watuWa(aina); nani = $("sk_nani").value; pakia(); chora(); };
+    $("sk_nani").onchange = function () { nani = this.value; pakia(); chora(); };
+    $("sk_list").oninput = function (e) { var t = e.target; if (!t.dataset.p) return; d.qty[t.dataset.p] = Math.max(0, Math.floor(Number(t.value) || 0)); hifadhi(); };
+    $("sk_list").onclick = function (e) { if (e.target.dataset && e.target.dataset.undo) { d.imeis.shift(); hifadhi(); chora(); } };
+    chora();
+  }
+  function historiaImei() {
+    var no = 0;
+    skrini("🔎 Historia ya IMEI", "", function (code) {
+      var mimi = ++no;
+      $("sk_list").innerHTML = '<div class="it">Inatafuta...</div>';
+      B.rpc("owner_imei", { p_imei: code }).then(function (r) {
+        if (mimi !== no || !$("sk_list")) return;
+        if (r.error) { $("sk_list").innerHTML = ""; lia(false); ujumbe(r.error.message, false); return; }
+        var x = r.data;
+        $("sk_list").innerHTML = '<div class="it"><b>' + esc(x.imei) + "</b><br>" + (x.imeuzwa ? "💰 Imeshauzwa" : list(x.ipo).length ? "📍 Ipo: " + x.ipo.map(function (i) { return esc(i.kwa) + " (" + esc(i.name) + ")"; }).join(", ") : "Haipo kwenye mfumo") + "</div>" +
+          list(x.matukio).map(function (m) { return '<div class="it"><b>' + esc(m.tukio) + "</b><br><small>" + esc(lini(m.wakati)) + "<br>" + esc(m.maelezo) + "</small></div>"; }).join("");
+      }, function () { if ($("sk_list")) $("sk_list").innerHTML = '<div class="it">Hakuna mtandao.</div>'; });
+    }, true);
+  }
+  var DAI = { wazi: "⏳ Wazi", amelipa: "✅ Amelipa", amebadilisha: "✅ Amebadilisha", amekataa: "❌ Amekataa" };
+  var TATIZO = { pungufu: "Pungufu", mbovu: "Mbovu", nyingine: "Nyingine" };
+  function madai() {
+    dirisha("📮 Madai kwa Supplier", '<button type="button" class="big" id="dai_mpya">➕ Dai jipya</button><div id="sk_h"><div class="it">Inafungua...</div></div><div class="r"><button type="button" id="od_back">⬅ Oda zote</button></div>');
+    $("dai_mpya").onclick = function () { daiJipya({}); };
+    $("od_back").onclick = odaOrodha;
+    B.rpc("owner_madai", {}).then(function (r) {
+      if (!$("sk_h")) return;
+      var all = list(r.data);
+      $("sk_h").innerHTML = r.error ? '<div class="it">Imeshindikana kufungua.</div>' : all.map(function (x, i) { var d = x.data; return '<div class="it" data-g="' + i + '"><b>' + esc(d.supplier) + "</b> · " + DAI[x.status] + "<br><small>" + esc(x.no) + " · " + TATIZO[d.aina] + " " + esc(d.idadi) + " × " + esc(d.jina) + (d.oda ? " · " + esc(d.oda) : "") + "<br>" + esc(lini(x.created_at)) + "</small></div>"; }).join("") || '<div class="it">Hakuna madai.</div>';
+      $("sk_h").onclick = function (e) { var t = e.target.closest("[data-g]"); if (t) daiMoja(all[t.dataset.g]); };
+    });
+  }
+  function daiJipya(v) {
+    dirisha("➕ Dai jipya", '<div class="it"><small>Supplier</small><input id="dai_supplier" value="' + esc(v.supplier || "") + '"><small>Namba ya oda (kama ipo)</small><input id="dai_oda" value="' + esc(v.oda || "") + '"><small>Bidhaa</small><input id="dai_jina" value="' + esc(v.jina || "") + '"><small>Idadi</small><input id="dai_idadi" type="number" inputmode="numeric" value="' + esc(v.idadi || "") + '"><small>Tatizo</small><select id="dai_aina">' + Object.keys(TATIZO).map(function (k) { return '<option value="' + k + '">' + TATIZO[k] + "</option>"; }).join("") + '</select><small>Maelezo / IMEI</small><input id="dai_maelezo"></div><div id="sk_msg"></div><button type="button" class="big" id="dai_save">💾 Fungua dai</button><div class="r"><button type="button" id="od_back">⬅ Madai</button></div>');
+    $("od_back").onclick = madai;
+    $("dai_save").onclick = function () {
+      var btn = this, p = {};
+      ["supplier", "oda", "jina", "idadi", "aina", "maelezo"].forEach(function (k) { p[k] = $("dai_" + k).value.trim(); });
+      p.idadi = Math.floor(Number(p.idadi)) || 0; btn.disabled = true;
+      B.rpc("owner_dai", { p_id: null, p: p }).then(function (r) { if (r.error) { btn.disabled = false; ujumbe(r.error.message, false); return; } madai(); }, function () { btn.disabled = false; ujumbe("Hakuna mtandao.", false); });
+    };
+  }
+  function daiMoja(x) {
+    var d = x.data;
+    dirisha("📮 " + x.no, '<div class="it"><b>' + esc(d.supplier) + "</b><br>" + TATIZO[d.aina] + " " + esc(d.idadi) + " × " + esc(d.jina) + "<br><small>" + esc(d.maelezo || "") + "</small></div>" +
+      '<div class="it">' + list(x.historia).map(function (h) { return "<small>" + esc(lini(h.wakati)) + " · " + DAI[h.status] + (h.maelezo ? " · " + esc(h.maelezo) : "") + "</small><br>"; }).join("") + "</div>" +
+      (x.status === "wazi" ? '<div class="it"><select id="dai_st"><option value="amelipa">Amelipa</option><option value="amebadilisha">Amebadilisha bidhaa</option><option value="amekataa">Amekataa</option></select><input id="dai_m" placeholder="Maelezo (mfano: amerudisha USD 16)"><button type="button" class="big" id="dai_funga">Funga dai</button></div>' : "") +
+      '<div id="sk_msg"></div><div class="r"><button type="button" id="od_back">⬅ Madai</button></div>');
+    $("od_back").onclick = madai;
+    if ($("dai_funga")) $("dai_funga").onclick = function () {
+      B.rpc("owner_dai", { p_id: x.id, p: { status: $("dai_st").value, maelezo: $("dai_m").value.trim() } }).then(function (r) { if (r.error) { ujumbe(r.error.message, false); return; } madai(); }, function () { ujumbe("Hakuna mtandao.", false); });
+    };
+  }
+
+  /* =================== ODA ZA CHINA: oda -> njiani -> imefika -> ghala kuu -> kugawa =================== */
+  var HATUA = [["imeagizwa", "📝 Imeagizwa"], ["ghala_china", "🏭 Ghala China"], ["njiani", "🚢 Njiani"], ["forodha", "🛃 Forodha"], ["imefika", "📍 Imefika"], ["imepokelewa", "✅ Imepokelewa"]];
+  function halioda(o) { var h = HATUA.filter(function (x) { return x[0] === o.status; })[0]; return h ? h[1] : "⛔ Imesitishwa"; }
+  function thamani(d) { return list(d.items).reduce(function (a, i) { return a + Number(i.idadi) * Number(i.bei); }, 0) * Number(d.kiwango); }
+  function ziada(d) { return Number(d.usafiri || 0) + Number(d.ushuru || 0) + Number(d.mengine || 0); }
+  function gharama(d, i) {   /* gharama kamili ya pc moja: bei + sehemu yake ya usafiri na ushuru, kwa zilizofika */
+    var v = list(d.items).reduce(function (a, x) { return a + Number(x.zimefika == null ? x.idadi : x.zimefika) * Number(x.bei); }, 0) * Number(d.kiwango);
+    return v ? Math.round(Number(i.bei) * Number(d.kiwango) * (1 + ziada(d) / v)) : 0;
+  }
+  var NYARAKA = [["ankara", "Commercial invoice"], ["packing", "Packing list"], ["malipo", "Uthibitisho wa malipo"], ["imei", "Orodha ya IMEI"], ["bl", "Bill of Lading / Air Waybill"], ["ubora", "Cheti cha ubora (uliza wakala wa forodha)"], ["ushuru", "Risiti ya ushuru"]];
+  function imechelewa(o) { return o.status !== "imepokelewa" && o.status !== "imesitishwa" && o.status !== "imefika" && /^\d{4}-\d\d-\d\d$/.test(o.data.tarehe || "") && o.data.tarehe < new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10); }
+  function hatiPO(o) {   /* hati ya oda ya kumtumia supplier (Kiingereza) */
+    var d = o.data, jumla = list(d.items).reduce(function (a, i) { return a + i.idadi * i.bei; }, 0);
+    dirisha("🖨️ Purchase Order", '<div id="sk_doc"><h3>TON PHONE ACCESSORIES</h3><div style="text-align:center">Moshi, Tanzania · tonphoneaccessories@gmail.com</div><h3>PURCHASE ORDER</h3><div>No: <b>' + esc(o.no) + "</b></div><div>Date: " + esc(new Date(o.created_at).toLocaleDateString("en-GB", { timeZone: "Africa/Dar_es_Salaam" })) + "</div><div>Supplier: <b>" + esc(d.supplier) + "</b></div><div>Invoice ref: " + esc(d.ankara) + "</div>" + (d.njia ? "<div>Shipping: " + (d.njia === "anga" ? "Air" : "Sea") + " (via freight forwarder)</div>" : "") + "<hr>" +
+      list(d.items).map(function (i) { return '<div class="ln"><b>' + esc(i.jina) + "</b><br>Qty " + i.idadi + " × " + esc(d.sarafu) + " " + i.bei + " = <b>" + esc(d.sarafu) + " " + (i.idadi * i.bei).toLocaleString("en-US") + "</b></div>"; }).join("") +
+      "<hr><div>Total: <b>" + esc(d.sarafu) + " " + jumla.toLocaleString("en-US") + "</b></div><p>Please send packing list, photos before shipping and IMEI list for all phones.</p><p>Authorised signature: ______________</p></div>" +
+      '<div class="r"><button type="button" id="sk_print">🖨️ Chapisha / PDF</button><button type="button" id="od_back">⬅ Rudi</button></div>');
+    $("sk_print").onclick = function () { window.print(); };
+    $("od_back").onclick = function () { odaMoja(o); };
+  }
+  function ripoti(all) {
+    var S = {};
+    all.filter(function (o) { return !o.jaribio && o.status !== "imesitishwa"; }).forEach(function (o) {
+      var k = o.data.supplier, x = S[k] || (S[k] = { oda: 0, pesa: 0, agiza: 0, fika: 0, punguf: 0, siku: [], deni: 0 });
+      x.oda++; x.pesa += thamani(o.data); x.deni += Math.max(0, thamani(o.data) - list(o.data.malipo).reduce(function (a, m) { return a + Number(m.kiasi); }, 0));
+      if (o.status === "imepokelewa") { list(o.data.items).forEach(function (i) { x.agiza += Number(i.idadi); x.fika += Number(i.zimefika); x.punguf += Math.max(0, i.idadi - i.zimefika); }); x.siku.push((new Date(o.data.ilipokelewa) - new Date(o.created_at)) / 864e5); }
+    });
+    dirisha("📊 Ripoti ya Suppliers", (Object.keys(S).map(function (k) { var x = S[k]; return '<div class="it"><b>' + esc(k) + "</b><br><small>Oda " + x.oda + " · thamani " + tzs(Math.round(x.pesa)) + "<br>Unadaiwa: " + tzs(Math.round(x.deni)) + (x.agiza ? "<br>Zilizopungua: " + x.punguf + " kati ya " + x.agiza + "<br>Wastani wa siku kufika: " + Math.round(x.siku.reduce(function (a, b) { return a + b; }, 0) / x.siku.length) : "<br>Bado hakuna mzigo uliopokelewa") + "</small></div>"; }).join("") || '<div class="it">Bado hakuna data (oda za jaribio hazihesabiwi).</div>') + '<div class="r"><button type="button" id="od_back">⬅ Oda zote</button></div>');
+    $("od_back").onclick = odaOrodha;
+  }
+  function tenda(id, tendo, p, sawa) {
+    B.rpc("owner_oda_tenda", { p_id: id, p_tendo: tendo, p: p }).then(function (r) {
+      if (r.error) { lia(false); ujumbe(r.error.message || "Imeshindikana", false); return; }
+      sawa(r.data);
+    }, function () { ujumbe("Hakuna mtandao. Fungua orodha uone kama imehifadhiwa kabla ya kurudia.", false); });
+  }
+  function odaOrodha() {
+    dirisha("🚢 Oda za China", '<label class="big" style="display:block;background:#1d4ed8;color:#fff;border-radius:16px;padding:18px 10px;text-align:center;font-weight:900;font-size:16px;margin-bottom:8px">📎 Chagua invoice ya China<input id="od_faili" type="file" accept=".xlsx,.csv,.txt,image/*,application/pdf" style="display:none"></label><button type="button" class="big" id="od_mpya">➕ Oda mpya (andika mwenyewe)</button><div class="r"><button type="button" id="od_rip">📊 Ripoti ya suppliers</button><button type="button" id="od_madai">📮 Madai</button></div><input id="od_tafuta" placeholder="🔎 Tafuta supplier, ankara, bidhaa"><div id="sk_msg"></div><div id="od_l"><div class="it">Inafungua...</div></div>');
+    $("od_mpya").onclick = function () { odaFomu(null); };
+    $("od_faili").onchange = function () { if (this.files[0]) odaFomu(null, this.files[0]); };
+    B.rpc("owner_oda_orodha", {}).then(function (r) {
+      if (!$("od_l")) return;
+      if (r.error) { $("od_l").innerHTML = '<div class="it">Imeshindikana kufungua. Angalia mtandao.</div>'; return; }
+      var all = list(r.data);
+      var njiani = all.filter(function (o) { return !o.jaribio && o.status !== "imepokelewa" && o.status !== "imesitishwa"; });
+      $("od_l").innerHTML = '<div class="it"><small>Oda ambazo hazijapokelewa</small><br><b>' + njiani.length + " · " + tzs(Math.round(njiani.reduce(function (a, o) { return a + thamani(o.data); }, 0))) + "</b>" + (all.filter(imechelewa).length ? "<br>⚠️ Zilizochelewa: " + all.filter(imechelewa).length : "") + "</div>" +
+        (all.map(function (o, i) { return '<div class="it" data-o="' + i + '"><b>' + esc(o.no) + "</b>" + (o.jaribio ? " 🧪 JARIBIO" : "") + "<br><small>" + esc(o.data.supplier) + " · ankara " + esc(o.data.ankara) + " · " + list(o.data.items).reduce(function (a, x) { return a + Number(x.idadi); }, 0) + " pc</small><br>" + halioda(o) + (imechelewa(o) ? " · ⚠️ IMECHELEWA" : "") + "</div>"; }).join("") || '<div class="it">Bado hakuna oda. Gusa “Oda mpya”.</div>');
+      $("od_l").onclick = function (e) { var t = e.target.closest("[data-o]"); if (t) odaMoja(all[t.dataset.o]); };
+      $("od_rip").onclick = function () { ripoti(all); };
+      $("od_madai").onclick = madai;
+      $("od_tafuta").oninput = function () { var q = low(this.value); [].forEach.call(document.querySelectorAll("#od_l [data-o]"), function (el) { var o = all[el.dataset.o]; el.style.display = low(JSON.stringify([o.no, o.data.supplier, o.data.ankara, o.data.mzigo, o.data.items])).indexOf(q) !== -1 ? "" : "none"; }); };
+    });
+  }
+  /* kusoma invoice ndani ya simu: hakuna kinachotumwa popote */
+  function fungaZip(buf) {
+    var b = new DataView(buf), u = new Uint8Array(buf), e = u.length - 22;
+    while (e >= 0 && b.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error("zip");
+    var n = b.getUint16(e + 10, true), p = b.getUint32(e + 16, true), out = {};
+    for (var i = 0; i < n; i++) {
+      var nl = b.getUint16(p + 28, true), lo = b.getUint32(p + 42, true), at = lo + 30 + b.getUint16(lo + 26, true) + b.getUint16(lo + 28, true);
+      out[new TextDecoder().decode(u.subarray(p + 46, p + 46 + nl))] = { njia: b.getUint16(p + 10, true), data: u.subarray(at, at + b.getUint32(p + 20, true)) };
+      p += 46 + nl + b.getUint16(p + 30, true) + b.getUint16(p + 32, true);
+    }
+    return out;
+  }
+  function andiko(f) {
+    if (!f) return Promise.resolve("");
+    if (f.njia === 0) return Promise.resolve(new TextDecoder().decode(f.data));
+    return new Response(new Blob([f.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+  }
+  function somaExcel(buf) {
+    var z = fungaZip(buf), xml = function (t) { return new DOMParser().parseFromString(t || "<x/>", "application/xml"); };
+    var karatasi = Object.keys(z).filter(function (k) { return /^xl\/worksheets\/sheet\d+\.xml$/.test(k); }).sort()[0];
+    return Promise.all([andiko(z["xl/sharedStrings.xml"]), andiko(z[karatasi])]).then(function (r) {
+      var maneno = [].map.call(xml(r[0]).getElementsByTagName("si"), function (si) { return [].map.call(si.getElementsByTagName("t"), function (t) { return t.textContent; }).join(""); });
+      return [].map.call(xml(r[1]).getElementsByTagName("row"), function (row) {
+        var cells = [];
+        [].forEach.call(row.getElementsByTagName("c"), function (c) {
+          var col = (c.getAttribute("r") || "A").replace(/\d+/g, "").split("").reduce(function (a, x) { return a * 26 + x.charCodeAt(0) - 64; }, 0) - 1;
+          var v = c.getElementsByTagName("v")[0], t = c.getAttribute("t");
+          cells[col] = t === "s" ? maneno[+(v && v.textContent)] : t === "inlineStr" ? c.textContent : v ? v.textContent : "";
+        });
+        return Array.from(cells, function (x) { return String(x == null ? "" : x).trim(); });
+      });
+    });
+  }
+  function namba(x) { var n = Number(String(x == null ? "" : x).replace(/[¥￥$,\s]|RMB|CNY|USD|元|pcs|个|台|部/gi, "")); return isFinite(n) ? n : 0; }
+  function bidhaaZaInvoice(rows) {
+    var J = /品名|产品|名称|型号|货物|description|item|product|model|goods|bidhaa|jina/i, I = /数量|qty|quantity|pcs|idadi/i, BEI = /单价|unit\s*price|u\/?price|price|bei/i, JML = /合计|总计|总额|total|jumla/i;
+    var c = null, out = [];
+    rows.forEach(function (r) {
+      if (!c) {
+        var j = -1, i = -1, b = -1;
+        r.forEach(function (x, n) { if (I.test(x) && i < 0) i = n; else if (BEI.test(x) && !JML.test(x) && b < 0) b = n; else if (J.test(x) && j < 0) j = n; });
+        if (j >= 0 && i >= 0 && b >= 0) c = { j: j, i: i, b: b };
+        return;
+      }
+      var jina = String(r[c.j] || "").trim(), idadi = Math.round(namba(r[c.i])), bei = namba(r[c.b]);
+      if (jina && idadi > 0 && bei > 0 && !JML.test(jina)) out.push({ jina: jina.slice(0, 80), idadi: idadi, bei: bei });
+    });
+    if (!c) rows.forEach(function (r) {   /* bila vichwa: jina | idadi | bei */
+      var a = r.filter(function (x) { return x !== ""; });
+      if (a.length < 3) return;
+      var jina = a[0], idadi = Math.round(namba(a[1])), bei = namba(a[2]);
+      if (idadi > 0 && bei > 0 && !JML.test(jina)) out.push({ jina: jina.slice(0, 80), idadi: idadi, bei: bei });
+    });
+    out.forEach(function (x) { x.aina = /charger|cable|case|cover|earphone|headset|power\s*bank|speaker|battery|充电|数据线|耳机|壳|膜|音箱|电池/i.test(x.jina) ? "acc" : "simu"; });
+    return out.slice(0, 100);
+  }
+  function mistariYaMaandishi(t) { return String(t).split(/\r?\n/).map(function (l) { return l.split(/\t|\||;|，/).map(function (x) { return x.trim(); }); }); }
+  function leteRate(c) {   /* rate ya soko, husasishwa mara moja kwa siku; tunatuma jina la sarafu tu */
+    var K = "ton_rate_" + c, z = null;
+    try { z = JSON.parse(localStorage.getItem(K)); } catch (e) {}
+    if (z && Date.now() - z.t < 6 * 36e5) return Promise.resolve(z);
+    return fetch("https://open.er-api.com/v6/latest/" + c, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      var v = j && j.result === "success" && j.rates && Number(j.rates.TZS);
+      if (!(v > 0)) throw new Error("rate");
+      var n = { v: Math.round(v * 100) / 100, t: Date.now(), siku: j.time_last_update_unix * 1000 };
+      try { localStorage.setItem(K, JSON.stringify(n)); } catch (e) {}
+      return n;
+    }).catch(function () { if (z) return z; throw new Error("rate"); });
+  }
+  function vichwaVyaInvoice(rows) {   /* supplier, namba ya ankara, tarehe na simu kutoka Excel */
+    var juu = rows.slice(0, 15).map(function (r) { return r.filter(Boolean).join(" "); }).filter(Boolean), yote = juu.join("\n");
+    var jina = juu.filter(function (l) { return /公司|有限|co\.|ltd|limited|trading|technology|electronics|factory/i.test(l); })[0] || "";
+    var no = yote.match(/(?:invoice\s*(?:no\.?|number|#)|发票号码?|订单号|单号|P\.?I\.?\s*no\.?)\s*[:：#]?\s*([A-Z0-9][A-Z0-9\/_-]{2,})/i);
+    var tel = yote.match(/(?:tel|phone|whatsapp|wechat|电话|微信)\s*[:：]?\s*(\+?[\d\s-]{7,20}\d)/i);
+    var t = yote.match(/(20\d\d)\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})/);
+    return { tarehe_invoice: t ? t[1] + "-" + ("0" + t[2]).slice(-2) + "-" + ("0" + t[3]).slice(-2) : "", supplier: jina.replace(/\s*(形式发票|商业发票|发票|proforma invoice|commercial invoice|invoice)\s*/ig, " ").trim().slice(0, 100), ankara: no ? no[1] : "", mawasiliano: tel ? tel[1].trim() : "" };
+  }
+  function pichaNdogo(file, max, ubora) {
+    return new Promise(function (ok, no) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () { var k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", ubora)); };
+      img.onerror = function () { no(new Error("picha")); };
+      img.src = url;
+    });
+  }
+  function odaFomu(o, faili) {
+    var d = o ? o.data : { sarafu: "USD", items: [{}] }, items = list(d.items).map(function (x) { return Object.assign({ aina: "simu" }, x); });
+    function f(id, label, val, num) { return "<small>" + label + '</small><input id="od_' + id + '" ' + (num ? 'type="number" inputmode="decimal" step="any" min="0"' : 'type="text"') + ' value="' + esc(val == null ? "" : val) + '">'; }
+    dirisha(o ? "✏️ " + o.no : "➕ Oda mpya", '<div class="it">' + f("supplier", "Supplier", d.supplier) + f("mawasiliano", "Simu / WeChat / WhatsApp ya supplier", d.mawasiliano) + f("ankara", "Namba ya ankara", d.ankara) +
+      '<small>Sarafu uliyolipia</small><select id="od_sarafu">' + ["USD", "CNY", "TZS"].map(function (c) { return "<option" + (c === d.sarafu ? " selected" : "") + ">" + c + "</option>"; }).join("") + "</select>" +
+      f("kiwango", "1 ya sarafu hiyo = TSh ngapi? (kwa TZS andika 1)", d.kiwango, 1) + '<div id="od_rate" style="font-size:13px"></div></div><div class="it"><b>📎 Invoice ya China</b><br><small>Chagua invoice (picha, PDF au Excel), au bandika mistari: jina | idadi | bei</small><input id="od_xl" type="file" accept=".xlsx,.csv,.txt,image/*,application/pdf"><textarea id="od_bandika" rows="3" style="width:100%;box-sizing:border-box;border-radius:10px;padding:10px;font-size:15px"></textarea><button type="button" id="od_soma">Soma ulichobandika</button><div id="od_somo"></div></div><div id="od_items"></div><div class="it" id="od_jumla"></div><button type="button" id="od_add">➕ Ongeza bidhaa</button><div class="it">' +
+      f("usafiri", "Nauli (TSh). Kama imeunganishwa na kodi, andika yote hapa", d.usafiri, 1) + f("ushuru", "Kodi / forodha (TSh), kama ni tofauti", d.ushuru, 1) + f("mengine", "Gharama nyingine (TSh)", d.mengine, 1) +
+      f("mzigo", "Namba ya mzigo (Silent Ocean)", d.mzigo) + '<small>Tarehe ya invoice</small><input id="od_tarehe_invoice" type="date" value="' + esc(d.tarehe_invoice || "") + '"><small>Inatarajiwa kufika</small><input id="od_tarehe" type="date" value="' + esc(d.tarehe || "") + '"><small>Njia ya usafiri</small><select id="od_njia"><option value="bahari">🚢 Bahari</option><option value="anga"' + (d.njia === "anga" ? " selected" : "") + ">✈️ Anga</option></select>" + f("katoni", "Idadi ya katoni", d.katoni, 1) + f("uzito", "Uzito (kg) au CBM", d.uzito) + f("masharti", "Masharti ya malipo (mfano 30% kwanza)", d.masharti) + "</div>" +
+      '<div class="it"><b>Nyaraka ulizonazo</b>' + NYARAKA.map(function (x) { return '<label style="display:block;padding:4px 0"><input type="checkbox" data-n="' + x[0] + '" style="width:auto"' + ((d.nyaraka || {})[x[0]] ? " checked" : "") + "> " + x[1] + "</label>"; }).join("") + "</div>" +
+      (o ? "" : '<div class="it"><label><input type="checkbox" id="od_jaribio" style="width:auto"> 🧪 Hii ni ya JARIBIO (haigusi stoku)</label></div>') +
+      '<div id="sk_msg"></div><button type="button" class="big" id="od_save">💾 Hifadhi</button>');
+    function soma() { items.forEach(function (x, i) { ["jina", "idadi", "bei", "aina"].forEach(function (k) { var el = document.querySelector('[data-r="' + i + '"][data-k="' + k + '"]'); if (el) x[k] = el.value.trim(); }); }); }
+    function chora() {
+      $("od_items").innerHTML = items.map(function (x, i) {
+        return '<div class="it"><select data-r="' + i + '" data-k="aina"><option value="simu"' + (x.aina === "simu" ? " selected" : "") + '>📱 Simu</option><option value="acc"' + (x.aina === "acc" ? " selected" : "") + '>🎧 Accessory / kifaa</option></select><input data-r="' + i + '" data-k="jina" placeholder="Jina la bidhaa" value="' + esc(x.jina || "") + '" style="margin-top:6px"><div class="r" style="flex-wrap:nowrap"><input data-r="' + i + '" data-k="idadi" type="number" inputmode="numeric" placeholder="Idadi" value="' + esc(x.idadi || "") + '"><input data-r="' + i + '" data-k="bei" type="number" inputmode="decimal" step="any" placeholder="Bei ya moja" value="' + esc(x.bei || "") + '"></div></div>';
+      }).join("");
+    }
+    function jumla() {
+      soma();
+      var v = items.reduce(function (a, x) { return a + (Number(x.idadi) || 0) * (Number(x.bei) || 0); }, 0), k = Number($("od_kiwango").value) || 0, c = $("od_sarafu").value;
+      var z = ["usafiri", "ushuru", "mengine"].reduce(function (a, i) { return a + (Number($("od_" + i).value) || 0); }, 0);
+      $("od_jumla").innerHTML = (k && c !== "TZS" ? items.filter(function (x) { return x.jina && x.bei; }).map(function (x) { return "<small>" + esc(x.jina) + ": " + tzs(Math.round(Number(x.bei) * k)) + " /pc</small><br>"; }).join("") : "") + "Bidhaa: <b>" + (c === "CNY" ? "RMB" : c) + " " + v.toLocaleString("en-US") + "</b><br>Kwa Kitanzania: <b>" + (k ? tzs(Math.round(v * k)) : "andika rate juu") + "</b><br>Nauli, kodi na nyingine: <b>" + tzs(z) + "</b><br>Gharama yote: <b>" + (k ? tzs(Math.round(v * k + z)) : "-") + "</b>";
+    }
+    var rateYangu = !!o;   /* rate uliyoandika au iliyohifadhiwa haibadilishwi yenyewe */
+    function rate() {
+      var c = $("od_sarafu").value, box = $("od_rate"), el = $("od_kiwango");
+      if (c === "TZS") { el.value = 1; box.textContent = ""; jumla(); return; }
+      box.textContent = "Inaleta rate...";
+      leteRate(c).then(function (r) {
+        if ($("od_kiwango") !== el || $("od_sarafu").value !== c) return;
+        if (!rateYangu) el.value = r.v;
+        box.innerHTML = "📈 Rate ya soko: <b>1 " + (c === "CNY" ? "RMB" : c) + " = TSh " + r.v.toLocaleString("en-US") + "</b><br>ya " + esc(lini(r.siku)) + '. Kama ulilipa rate nyingine, iandike juu.<br><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener" style="color:#93c5fd">Rates By Exchange Rate API</a>';
+        jumla();
+      }, function () { if ($("od_kiwango") === el) box.textContent = "Rate haikupatikana. Iandike mwenyewe."; });
+    }
+    function weka(rows, chanzo) {
+      var mpya = bidhaaZaInvoice(rows);
+      if (!mpya.length) { $("od_somo").innerHTML = "<b>⚠️ Sikuweza kusoma bidhaa. Hakikisha kuna jina, idadi na bei.</b>"; return; }
+      soma();
+      items = items.filter(function (x) { return x.jina || x.idadi || x.bei; }).concat(mpya);
+      if (/¥|￥|RMB|CNY|元|[\u4e00-\u9fff]/i.test(chanzo)) { $("od_sarafu").value = "CNY"; rate(); }
+      chora(); jumla();
+      $("od_somo").innerHTML = "<b>✅ Bidhaa " + mpya.length + " zimeingia. Zihakiki chini kabla ya kuhifadhi.</b>";
+    }
+    var pichaYaAnkara = "";
+    function jazaVichwa(v) {   /* inajaza sehemu zilizo tupu tu */
+      ["supplier", "ankara", "mawasiliano", "masharti", "tarehe_invoice"].forEach(function (k) { if (v[k] && $("od_" + k) && !$("od_" + k).value.trim()) $("od_" + k).value = String(v[k]).slice(0, 100); });
+    }
+    function somaKwaAI(aina, data) {
+      var box = $("od_somo"), sek = 0, kb = Math.round(data.length * 3 / 4096), isha = false;
+      function onyesha() { box.innerHTML = "<b>🤖 Inasoma invoice... sekunde " + sek + "</b><br><small>Ukubwa " + kb + " KB. Usifunge ukurasa huu.</small>"; }
+      onyesha();
+      var saa = setInterval(function () {
+        if ($("od_somo") !== box) { clearInterval(saa); return; }
+        sek++; if (sek < 100) { onyesha(); return; }
+        isha = true; clearInterval(saa); box.innerHTML = "<b>⚠️ Imechukua muda mrefu. Angalia mtandao, kisha chagua invoice tena.</b>";
+      }, 1000);
+      B.fn("soma-invoice", { aina: aina, data: data }).then(function (r) {
+        clearInterval(saa);
+        if (isha || $("od_somo") !== box) return;
+        var v = r.data && r.data.invoice;
+        if (!v) { box.innerHTML = "<b>⚠️ " + esc((r.data && r.data.kosa) || "Imeshindikana kusoma. Angalia mtandao.") + "</b>"; return; }
+        jazaVichwa(v); soma();
+        var mpya = list(v.items).filter(function (x) { return x && x.jina; }).slice(0, 100).map(function (x) { return { aina: x.aina === "acc" ? "acc" : "simu", jina: String(x.jina).slice(0, 80), idadi: Number(x.idadi) || "", bei: Number(x.bei) || "" }; });
+        items = items.filter(function (x) { return x.jina || x.idadi || x.bei; }).concat(mpya);
+        if (/^(CNY|USD|TZS)$/.test(v.sarafu)) { $("od_sarafu").value = v.sarafu; rate(); }
+        chora(); jumla();
+        var hesabu = mpya.reduce(function (a, x) { return a + (Number(x.idadi) || 0) * (Number(x.bei) || 0); }, 0);
+        box.innerHTML = "<b>✅ Bidhaa " + mpya.length + " zimeingia. Hakiki kila mstari.</b>" + (Number(v.jumla) > 0 && Math.abs(hesabu - v.jumla) > 1 ? "<br><b>⚠️ Jumla ya invoice (" + Number(v.jumla).toLocaleString("en-US") + ") hailingani na mistari (" + hesabu.toLocaleString("en-US") + ").</b>" : "");
+      }, function () { clearInterval(saa); if (!isha && $("od_somo") === box) box.innerHTML = "<b>⚠️ Hakuna mtandao.</b>"; });
+    }
+    function somaFaili(f) {
+      if (/^image\//.test(f.type)) {
+        pichaNdogo(f, 1200, 0.6).then(function (u) { pichaYaAnkara = u; });
+        pichaNdogo(f, 1600, 0.72).then(function (u) { somaKwaAI("image/jpeg", u.split(",")[1]); }, function () { $("od_somo").innerHTML = "<b>⚠️ Picha haisomeki.</b>"; });
+        return;
+      }
+      if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+        if (f.size > 4e6) { $("od_somo").textContent = "PDF ni kubwa mno."; return; }
+        var fr = new FileReader(); fr.onload = function () { somaKwaAI("application/pdf", String(fr.result).split(",")[1]); }; fr.readAsDataURL(f); return;
+      }
+      if (f.size > 3e6) { $("od_somo").textContent = "Faili ni kubwa mno."; return; }
+      var excel = /\.xlsx$/i.test(f.name);
+      (excel ? f.arrayBuffer().then(somaExcel) : f.text().then(function (t) { return mistariYaMaandishi(/\.csv$/i.test(f.name) ? t.replace(/,/g, "\t") : t); }))
+        .then(function (rows) { jazaVichwa(vichwaVyaInvoice(rows)); weka(rows, rows.map(function (r) { return r.join(" "); }).join(" ")); }, function () { $("od_somo").innerHTML = "<b>⚠️ Faili halisomeki. Tuma .xlsx, au bandika mistari.</b>"; });
+    }
+    $("od_xl").onchange = function () { var f = this.files[0]; this.value = ""; if (f) somaFaili(f); };
+    $("od_soma").onclick = function () { var t = $("od_bandika").value; weka(mistariYaMaandishi(t), t); };
+    chora(); jumla(); rate();
+    $("sk").oninput = function (e) { if (e.target.id === "od_kiwango") rateYangu = !!e.target.value; if (e.target.id !== "od_bandika" && e.target.type !== "file") jumla(); };
+    $("sk").onchange = function (e) { if (e.target.id === "od_sarafu") { if (!o) rateYangu = false; rate(); } if (e.target.tagName === "SELECT") jumla(); };
+    if (faili) somaFaili(faili);
+    $("od_add").onclick = function () { soma(); items.push({ aina: "simu" }); chora(); };
+    $("od_save").onclick = function () {
+      soma(); var btn = this, p = {};
+      ["supplier", "mawasiliano", "ankara", "sarafu", "kiwango", "usafiri", "ushuru", "mengine", "mzigo", "tarehe", "tarehe_invoice", "njia", "katoni", "uzito", "masharti"].forEach(function (k) { p[k] = $("od_" + k).value.trim(); });
+      ["kiwango", "usafiri", "ushuru", "mengine"].forEach(function (k) { p[k] = Number(p[k]) || 0; });
+      p.items = items.filter(function (x) { return x.jina || x.idadi || x.bei; }).map(function (x) { return { aina: x.aina, jina: x.jina, idadi: Number(x.idadi) || 0, bei: Number(x.bei) || 0 }; });
+      p.nyaraka = {}; [].forEach.call(document.querySelectorAll("#sk [data-n]"), function (c) { p.nyaraka[c.getAttribute("data-n")] = c.checked; });
+      if (!o) p.jaribio = $("od_jaribio").checked;
+      btn.disabled = true;
+      var id = o ? o.id : null;
+      B.rpc("owner_oda_tenda", { p_id: id, p_tendo: o ? "hariri" : "mpya", p: p }).then(function (r) {
+        if (r.error) { btn.disabled = false; lia(false); ujumbe(r.error.message, false); return; }
+        if (pichaYaAnkara && pichaYaAnkara.length < 390000) { tenda(r.data, "picha", { picha: pichaYaAnkara }, function () { fungua1(r.data); }); return; }
+        fungua1(r.data);
+      }, function () { btn.disabled = false; ujumbe("Hakuna mtandao.", false); });
+    };
+  }
+  function fungua1(id) {
+    B.rpc("owner_oda_orodha", {}).then(function (r) { var o = list(r.data).filter(function (x) { return x.id === id; })[0]; if (o) odaMoja(o); else odaOrodha(); }, odaOrodha);
+  }
+  function pungua(file, done) {   /* picha ndogo ya ankara */
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () { var k = Math.min(1, 1200 / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = img.width * k; c.height = img.height * k; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); done(c.toDataURL("image/jpeg", 0.65)); };
+    img.onerror = function () { ujumbe("Picha haisomeki.", false); };
+    img.src = url;
+  }
+  function odaMoja(o) {
+    var d = o.data, wazi = o.status !== "imepokelewa" && o.status !== "imesitishwa", n = HATUA.map(function (x) { return x[0]; }).indexOf(o.status);
+    var lipwa = list(d.malipo).reduce(function (a, m) { return a + Number(m.kiasi); }, 0), jumla = Math.round(thamani(d));
+    dirisha("🚢 " + o.no + (o.jaribio ? " 🧪" : ""), '<div class="it">' + HATUA.map(function (x, i) { return '<div style="padding:3px 0;opacity:' + (i <= n ? 1 : .4) + '">' + (i <= n ? "●" : "○") + " " + x[1] + "</div>"; }).join("") + (o.status === "imesitishwa" ? "<b>⛔ Imesitishwa</b>" : "") + "</div>" +
+      '<div class="it"><b>' + esc(d.supplier) + "</b><br><small>Ankara " + esc(d.ankara) + (d.tarehe_invoice ? " ya " + esc(d.tarehe_invoice) : "") + (d.mzigo ? " · mzigo " + esc(d.mzigo) : "") + (d.tarehe ? " · inatarajiwa " + esc(d.tarehe) : "") + (d.mawasiliano ? "<br>📱 " + esc(d.mawasiliano) : "") + "<br>" + (d.njia === "anga" ? "✈️ Anga" : "🚢 Bahari") + (d.katoni ? " · katoni " + esc(d.katoni) : "") + (d.uzito ? " · " + esc(d.uzito) : "") + (d.masharti ? "<br>Masharti: " + esc(d.masharti) : "") + (imechelewa(o) ? "<br><b>⚠️ Mzigo umechelewa. Uliza Silent Ocean.</b>" : "") + "</small></div>" +
+      '<div class="it"><b>Nyaraka</b>' + NYARAKA.map(function (x) { return "<br><small>" + ((d.nyaraka || {})[x[0]] ? "✅ " : "⬜ ") + x[1] + "</small>"; }).join("") + '</div><div class="r"><button type="button" id="od_po">🖨️ Hati ya oda (PO) kwa supplier</button></div>' +
+      '<div class="it">' + list(d.items).map(function (i) { var t = i.zimefika; return "<div><b>" + esc(i.jina) + "</b><br><small>" + i.idadi + " × " + esc(d.sarafu) + " " + i.bei + " · gharama kamili " + tzs(gharama(d, i)) + " /pc" + (t != null ? "<br>Zimefika " + t + (t < i.idadi ? " ⚠️ pungufu " + (i.idadi - t) : t > i.idadi ? " · ziada " + (t - i.idadi) : " ✅") : "") + "</small></div>"; }).join("") + "</div>" +
+      '<div class="it">Bidhaa: <b>' + tzs(jumla) + "</b><br>Usafiri, ushuru na nyingine: <b>" + tzs(ziada(d)) + "</b><br>Umelipa supplier: <b>" + tzs(lipwa) + "</b><br>Kinachobaki kwa supplier: <b>" + tzs(Math.max(0, jumla - lipwa)) + "</b>" + (d.maelezo_ya_kupokea ? "<br><small>" + esc(d.maelezo_ya_kupokea) + "</small>" : "") + "</div>" +
+      '<div id="sk_msg"></div>' +
+      (wazi ? '<div class="it"><small>Badilisha hatua</small><select id="od_h">' + HATUA.slice(0, 5).map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === o.status ? " selected" : "") + ">" + x[1] + "</option>"; }).join("") + "</select></div>" : "") +
+      (o.status !== "imesitishwa" ? '<div class="it"><div class="r" style="flex-wrap:nowrap"><input id="od_lipa" type="number" inputmode="numeric" placeholder="Malipo mapya (TSh)"><button type="button" id="od_lipab">Andika</button></div><label style="display:block">📷 Picha ya ankara (' + o.picha + ' zipo)<input id="od_file" type="file" accept="image/*"></label><button type="button" id="od_ona">Ona picha</button><div id="od_pic"></div></div>' : "") +
+      (wazi ? '<button type="button" class="big" id="od_fika">📦 Mzigo umefika: hesabu</button><div class="r"><button type="button" id="od_edit">✏️ Hariri</button><button type="button" id="od_stop">⛔ Sitisha oda</button></div>' : "") +
+      (o.status === "imepokelewa" && !o.jaribio ? '<button type="button" class="big" data-s="1">📱 Skani simu ghalani</button><button type="button" class="big" data-s="0">🎧 Skani accessory ghalani</button><button type="button" class="big" data-gawa="1">📤 Gawa simu</button><button type="button" class="big" data-gawa="0">📤 Gawa accessory</button>' : "") +
+      (o.status === "imepokelewa" && !o.jaribio ? '<button type="button" class="b-light" id="od_dai">📮 Fungua dai kwa supplier</button>' : "") +
+      '<div class="r"><button type="button" id="od_back">⬅ Oda zote</button></div><div class="it"><b>Kumbukumbu</b>' + list(o.historia).map(function (h) { return "<br><small>" + esc(lini(h.wakati)) + " · " + esc(h.tendo) + (h.maelezo && h.maelezo.status ? " → " + esc(h.maelezo.status) : "") + (h.maelezo && h.maelezo.sababu ? " (" + esc(h.maelezo.sababu) + ")" : "") + "</small>"; }).join("") + "</div>");
+    function upya() { fungua1(o.id); }
+    $("od_back").onclick = odaOrodha;
+    $("od_po").onclick = function () { hatiPO(o); };
+    if ($("od_dai")) $("od_dai").onclick = function () {
+      var p = list(d.items).filter(function (i) { return Number(i.zimefika) < Number(i.idadi); })[0];
+      daiJipya({ supplier: d.supplier, oda: o.no, jina: p ? p.name || p.jina : "", idadi: p ? p.idadi - p.zimefika : "" });
+    };
+    if ($("od_h")) $("od_h").onchange = function () { tenda(o.id, "hatua", { status: this.value }, upya); };
+    if ($("od_lipab")) $("od_lipab").onclick = function () { var v = Number($("od_lipa").value); if (!(v > 0)) return; if (!confirm("Uandike malipo ya " + tzs(v) + "? Hayafutiki.")) return; tenda(o.id, "malipo", { kiasi: v }, upya); };
+    if ($("od_file")) $("od_file").onchange = function () { if (this.files[0]) pungua(this.files[0], function (u) { ujumbe("Inapakia picha...", true); tenda(o.id, "picha", { picha: u }, upya); }); };
+    if ($("od_ona")) $("od_ona").onclick = function () { B.rpc("owner_oda_picha", { p_id: o.id }).then(function (r) { $("od_pic").innerHTML = list(r.data).filter(function (u) { return /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(u); }).map(function (u) { return '<img src="' + u + '" style="width:100%;border-radius:8px;margin-top:6px">'; }).join("") || "Hakuna picha."; }); };
+    if ($("od_edit")) $("od_edit").onclick = function () { odaFomu(o); };
+    if ($("od_stop")) $("od_stop").onclick = function () { var s = prompt("Sababu ya kusitisha oda:"); if (s) tenda(o.id, "hatua", { status: "imesitishwa", sababu: s }, upya); };
+    if ($("od_fika")) $("od_fika").onclick = function () { odaHesabu(o); };
+    [].forEach.call(document.querySelectorAll("#sk [data-gawa]"), function (g) { g.onclick = function () { kabidhi(g.getAttribute("data-gawa") === "1"); }; });
+    [].forEach.call(document.querySelectorAll("#sk [data-s]"), function (b) {
+      b.onclick = function () {   /* supplier, ankara na gharama kamili zinajazwa zenyewe */
+        var simu = b.getAttribute("data-s") === "1", r;
+        gawaRasimu("ton_skana_hq_" + B.hq);
+        var KEY = "ton_skana_hq_" + B.hq + (simu ? "_s" : "_a");
+        try { r = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+        r = r || { items: [] };
+        if (r.items.length && (r.inv !== d.ankara || r.sup !== d.supplier)) { ujumbe("Kuna rasimu ya mzigo mwingine. Imalize kwanza kwenye “Pokea”.", false); return; }
+        r.sup = d.supplier; r.inv = d.ankara; r.bei = {};
+        list(d.items).forEach(function (i) { r.bei[low(i.jina)] = gharama(d, i); });
+        try { localStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {}
+        ingiza("hq", simu);
+      };
+    });
+  }
+  function odaHesabu(o) {
+    var d = o.data;
+    dirisha("📦 Hesabu: " + o.no, '<div class="it">Hesabu kwa mikono yako kisha andika zilizofika. Ukithibitisha, oda inafungwa.</div>' +
+      list(d.items).map(function (i, n) { return '<div class="it"><b>' + esc(i.jina) + "</b><br><small>Uliagiza " + i.idadi + '</small><input type="number" inputmode="numeric" min="0" data-z="' + n + '" placeholder="Zimefika ngapi?"></div>'; }).join("") +
+      '<input id="od_m" placeholder="Maelezo: pungufu, zilizoharibika..."><div id="sk_msg"></div><button type="button" class="big" id="od_ok">✅ Thibitisha</button><div class="r"><button type="button" id="od_back">⬅ Rudi</button></div>');
+    $("od_back").onclick = function () { odaMoja(o); };
+    var armed = 0;
+    $("od_ok").onclick = function () {
+      var z = [].map.call(document.querySelectorAll("#sk [data-z]"), function (el) { return el.value.trim(); });
+      if (z.some(function (v) { return !/^\d+$/.test(v); })) { ujumbe("Andika idadi kwa kila bidhaa (hata 0).", false); return; }
+      if (Date.now() - armed > 5000) { armed = Date.now(); this.textContent = "Gusa tena: hesabu haitabadilishwa"; return; }
+      tenda(o.id, "pokea", { zimefika: z.map(Number), maelezo: $("od_m").value.trim() }, function () { fungua1(o.id); });
+    };
+  }
+  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-china]")) { e.preventDefault(); e.stopPropagation(); odaOrodha(); } }, true);
+
+  /* mpokeaji: anaona mzigo na kuthibitisha */
+  var imeonyeshwa = {};
+  function pokeaWangu(rows) {
+    var m = rows[0]; if (!m) return;
+    dirisha("📦 Umekabidhiwa Mzigo", '<div id="sk_doc"><div><b>' + esc(m.no) + "</b> · " + esc(lini(m.created_at)) + "</div><hr>" + mistari(m) + "<hr><div>Jumla: <b>" + m.total_qty + ' pc</b></div></div><div id="sk_msg"></div><button type="button" class="big" id="sk_ndiyo">✅ Nimepokea zote</button><input id="sk_why" placeholder="Kama kuna tofauti, andika hapa" style="margin-top:8px"><div class="r"><button type="button" id="sk_hapana">⚠️ Kuna tofauti</button></div>');
+    function jibu(sawa) {
+      var why = $("sk_why").value.trim();
+      if (!sawa && why.length < 3) { ujumbe("Andika tofauti uliyoona.", false); return; }
+      B.rpc("staff_mizigo_jibu", { p_token: B.token(), p_id: m.id, p_sawa: sawa, p_maelezo: why || null }).then(function (r) {
+        if (r.error) { ujumbe("Imeshindikana. Jaribu tena.", false); return; }
+        funga(); B.notice(sawa ? "✅ Umethibitisha kupokea " + m.total_qty + " pc." : "⚠️ HQ itaona tofauti uliyoandika."); if (rows.length > 1) pokeaWangu(rows.slice(1));
+      }, function () { ujumbe("Hakuna mtandao.", false); });
+    }
+    $("sk_ndiyo").onclick = function () { jibu(true); };
+    $("sk_hapana").onclick = function () { jibu(false); };
+  }
+  function angaliaMizigo() {
+    if (document.hidden || $("sk") || !B.token || !B.token()) return;
+    B.rpc("staff_mizigo", { p_token: B.token() }).then(function (r) {
+      var rows = list(r && r.data).filter(function (m) { return !imeonyeshwa[m.id]; });
+      if (!rows.length || $("sk")) return;
+      rows.forEach(function (m) { imeonyeshwa[m.id] = 1; });
+      pokeaWangu(rows);
+    }, function () {});
+  }
+  setTimeout(angaliaMizigo, 5000); setInterval(angaliaMizigo, 60000);
+
+  /* =================== KUUZA (DUKA / WAKALA) =================== */
+  var FORM = {
+    staff: { box: "staffPortalModal", phone: ["pt_phone_name_inp", "pt_phone_imei1_inp", "pt_phone_imei2_inp", "pt_phone_qty_inp", "pt_phone_price_inp"], acc: ["pt_acc_name_inp", "pt_acc_code1_inp", null, "pt_acc_qty_inp", "pt_acc_price_inp"] },
+    shop: { box: "shopScanPortalModal", phone: ["sh_left_name_inp", "sh_left_code_inp", "sh_left_imei2_inp", "sh_left_qty_inp", "sh_left_price_inp"], acc: ["sh_right_name_inp", "sh_right_code_inp", null, "sh_right_qty_inp", "sh_right_price_inp"] }
+  };
+  function uza(who, simu) {
+    function weka(p, code) {
+      var f = FORM[who][simu ? "phone" : "acc"], sh = sehemu(code || "");
+      var v = [p.name, sh[0], sh[1] || "", 1, Number(p.sell_price) > 0 ? p.sell_price : ""];
+      funga();
+      var box = $(FORM[who].box), btn = box && box.querySelector('.sell-pick button[data-sell="' + (simu ? "phone" : "acc") + '"]');
+      if (btn && box.getAttribute("data-sell") !== (simu ? "phone" : "acc")) btn.click();
+      f.forEach(function (id, i) { if (id && $(id)) { $(id).value = v[i]; if (i !== 0) $(id).dispatchEvent(new Event("input", { bubbles: true })); } });
+      if ($(f[0])) $(f[0]).scrollIntoView({ block: "center" });
+      lia(true); B.notice("✅ " + p.name + " imejazwa. Hakiki bei, kisha gusa Uza.");
+    }
+    function bidhaa() { return zangu(who).filter(function (p) { return B.isPhone(p) === simu && Number(p.stock_qty) > 0; }); }
+    function chaguo(rows) {
+      $("sk_list").innerHTML = rows.map(function (r, i) { return '<div class="it" data-k="' + i + '"><b>' + esc(r.p.name) + '</b><br><small>' + esc(r.code || "zilizopo " + r.p.stock_qty + " pc") + '</small></div>'; }).join("");
+      $("sk_list").onclick = function (e) { var t = e.target.closest("[data-k]"); if (!t) return; var r = rows[t.dataset.k]; if (r.fungua) r.fungua(); else weka(r.p, r.code); };
+    }
+    function aina() {
+      chaguo(bidhaa().map(function (p) {
+        return { p: p, fungua: simu && zilizopo(p).length ? function () { chaguo(zilizopo(p).map(function (c) { return { p: p, code: c }; })); } : null };
+      }));
+    }
+    function soma(code) {
+      if (simu) {
+        var zote = [];
+        bidhaa().forEach(function (p) { zilizopo(p).forEach(function (e) { zote.push({ p: p, code: e }); }); });
+        var hit = zote.filter(function (r) { return sehemu(r.code).indexOf(code) !== -1; });
+        if (!hit.length && /^\d{4,8}$/.test(code)) hit = zote.filter(function (r) { return sehemu(r.code).some(function (x) { return x.slice(-code.length) === code; }); });
+        if (hit.length === 1) return weka(hit[0].p, hit[0].code);
+        if (hit.length) { chaguo(hit); ujumbe("Chagua simu sahihi.", true); return; }
+        if (zilizouzwa()[code]) { lia(false); ujumbe("Simu hii TAYARI IMEUZWA.", false); return; }
+        if (imeiSahihi(code)) {   /* stock ya zamani isiyo na IMEI: itambue kwa TAC */
+          var n = ainaKwaTac(code), p = bidhaa().filter(function (p) { return p.name === n && zilizopo(p).length < Number(p.stock_qty); })[0];
+          if (p) return weka(p, code);
+          if (bidhaa().some(function (p) { return zilizopo(p).length < Number(p.stock_qty); })) { lia(false); ujumbe("IMEI haijaandikishwa. Gusa aina hapa chini.", false); chaguo(bidhaa().filter(function (p) { return zilizopo(p).length < Number(p.stock_qty); }).map(function (p) { return { p: p, code: code }; })); return; }
+        }
+        lia(false); ujumbe("Haipo kwenye stock yako: " + code, false);
+      } else {
+        var a = bidhaaKwaCode(code, bidhaa()) || bidhaa().filter(function (p) { return low(p.name) === low(code); })[0];
+        if (a) return weka(a, code);
+        lia(false); ujumbe("Haipo kwenye stock yako: " + code, false);
+      }
+    }
+    skrini(simu ? "📱 Uza Simu" : "🎧 Uza Accessory", '<div class="r"><button type="button" id="sk_types">📋 Chagua aina</button></div>' +
+      (simu ? '<small>Kamera ikikataa: andika tarakimu 4–6 za mwisho za IMEI.</small>' : ""), soma, simu);
+    if (simu) kikundi = function (codes) {
+      var ipo = codes.filter(function (c) {
+        return bidhaa().some(function (p) { return zilizopo(p).some(function (e) { return sehemu(e).indexOf(c) !== -1; }); });
+      })[0];
+      soma(ipo || codes.filter(function (c) { return zilizouzwa()[c]; })[0] || codes[0]);
+    };
+    $("sk_types").onclick = aina;
+  }
+
+  /* ---------- ulinzi kabla ya kuuza: IMEI isiuzwe mara mbili ---------- */
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest && e.target.closest('[data-act="ptSellAgentPhoneItem"],[data-act="shSellLeftItem"]');
+    if (!b) return;
+    var who = b.getAttribute("data-act") === "shSellLeftItem" ? "shop" : "staff", f = FORM[who].phone;
+    var name = ($(f[0]) || {}).value || "", code = (($(f[1]) || {}).value || "").trim(), qty = Number(($(f[3]) || {}).value || 1), why = "";
+    if (!code) return;
+    var u = zilizouzwa();
+    var mwenye = zangu(who).filter(function (p) { return list(p.scanned_imeis).some(function (x) { return sehemu(x).indexOf(code) !== -1; }); })[0];
+    if (u[code]) why = "IMEI hii tayari imeuzwa.";
+    else if (qty > 1) why = "Ukiweka IMEI, idadi iwe 1.";
+    else if (mwenye && low(mwenye.name) !== low(name)) why = "IMEI hii ni ya " + mwenye.name + ", si " + name + ".";
+    if (why) { e.preventDefault(); e.stopImmediatePropagation(); lia(false); B.notice(why); }
+  }, true);
+
+  /* ---------- vitufe ---------- */
+  var ACT = {
+    smOpenAccScanner: function () { ingiza("sm", false); }, stOpenAccScanner: function () { ingiza("st", false); },
+    shStartRightScan: function () { uza("shop", false); }, ptStartAgentAccScan: function () { uza("staff", false); }
+  };
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest && e.target.closest("[data-act],[data-sk]"); if (!b) return;
+    var k = b.getAttribute("data-sk");
+    if (k) { e.preventDefault(); e.stopPropagation(); var a = k.split(":"); if (a[0] === "in") ingiza(a[1], a[2] === "phone"); else uza(a[1], a[2] === "phone"); return; }
+    var fn = ACT[b.getAttribute("data-act")]; if (fn) { e.preventDefault(); e.stopPropagation(); fn(); }
+  }, true);
+  function kitufe(mahali, sk, text) {
+    if (!mahali) return;
+    var b = document.createElement("button"); b.type = "button"; b.className = "b-blue"; b.setAttribute("data-sk", sk); b.textContent = text; b.style.margin = "6px 0";
+    mahali.insertAdjacentElement("afterend", b);
+  }
+  function head(id) { var el = $(id), box = el && el.closest(".sm-phone-box"); return box && box.querySelector(".box-head"); }
+  /* HQ: Ongeza Simu na Ongeza Accessories zinajitegemea; kila moja na vitufe na historia yake */
+  function kadi(box, simu) {
+    var h = box && box.querySelector(".box-head"); if (!h) return;
+    var neno = simu ? "Simu" : "Accessory", t = simu ? "phone" : "acc";
+    var card = document.createElement("div");
+    var chip = '<span style="flex:1;background:#eef2ff;border-radius:10px;padding:8px 2px">', big = 'type="button" class="b-blue" style="margin:8px 0 0;padding:17px 10px;font-size:16px;border-radius:16px" ';
+    card.innerHTML = '<button ' + big + 'data-sk="in:hq:' + t + '">' + (simu ? "📥" : "🎧") + " Pokea " + neno + " (Ghala Kuu)</button>" +
+      '<button ' + big.replace("b-blue", "b-green") + 'data-k="kbd">📤 Kabidhi ' + neno + "</button>" +
+      '<div style="display:flex;gap:6px;font-size:11px;font-weight:800;text-align:center;color:#334155;margin-top:8px">' + chip + '1. Pokea<br>ghalani</span>' + chip + '2. Kabidhi<br>' + (simu ? "kwa IMEI" : "kwa idadi") + '</span>' + chip + '3. Mpokeaji<br>athibitishe</span></div>' +
+      '<button type="button" data-k="kbdh" class="b-light" style="margin:8px 0 0">📋 Makabidhiano ya ' + neno + "</button>" +
+      '<button type="button" data-k="hist" class="b-light" style="margin:8px 0 0">📚 ' + neno + " zilizopokelewa</button>" +
+      '<button type="button" data-k="rudi" class="b-light" style="margin:8px 0 0">↩️ Rudisha ' + neno + " ghalani</button>" +
+      '<button type="button" data-k="mbovu" class="b-light" style="margin:8px 0 0">🛠️ ' + neno + " mbovu</button>" +
+      '<button type="button" data-k="hesabu" class="b-light" style="margin:8px 0 0">🔢 Hesabu stoku ya ' + neno + "</button>" +
+      (simu ? '<button type="button" data-k="imei" class="b-light" style="margin:8px 0 0">🔎 Historia ya IMEI</button>' : "") +
+      '<button type="button" class="b-light" data-sk="in:sm:' + t + '" style="margin:8px 0">🏪 Pokea ' + neno + " moja kwa moja dukani</button>";
+    var det = document.createElement("details"), sum = document.createElement("summary");
+    sum.textContent = "✍️ Kuingiza kwa mkono (dharura)"; sum.style.cssText = "padding:10px 4px;font-weight:800;color:#64748b;font-size:13px";
+    det.appendChild(sum);
+    while (h.nextSibling) det.appendChild(h.nextSibling);
+    box.appendChild(card); box.appendChild(det);
+    card.querySelector('[data-k="kbd"]').onclick = function () { kabidhi(simu); };
+    card.querySelector('[data-k="kbdh"]').onclick = function () { makabidhiano(simu); };
+    card.querySelector('[data-k="hist"]').onclick = function () { historia(simu); };
+    card.querySelector('[data-k="rudi"]').onclick = function () { rudisha(simu); };
+    card.querySelector('[data-k="hesabu"]').onclick = function () { hesabu(simu); };
+    card.querySelector('[data-k="mbovu"]').onclick = function () { mbovuOrodha(simu); };
+    if (simu) card.querySelector('[data-k="imei"]').onclick = historiaImei;
+  }
+  var simuH = head("sm_phone_model");
+  kadi(simuH && simuH.closest(".sm-phone-box"), true);
+  kadi(document.querySelector("#smPageOne .sm-acc-box"), false);
+  kitufe(head("st_sku"), "in:st:phone", "📷 Skani simu mfululizo");
+  [["staff", "staffPortalModal"], ["shop", "shopScanPortalModal"]].forEach(function (w) {
+    var row = document.querySelector("#" + w[1] + " .sell-pick");
+    kitufe(row, "out:" + w[0] + ":phone", "📷 Skani uza simu");
+  });
+  window.TON_SKANA = { ingiza: ingiza, uza: uza, funga: funga };
+})();
